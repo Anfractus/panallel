@@ -3,14 +3,24 @@ import { Box, Text, useInput, useStdout } from 'ink';
 import chalk from 'chalk';
 import stringWidth from 'string-width';
 import open from 'open';
-import type { Chat, ChatMessage, Credentials, ModelInfo, ProviderId, Settings, Usage } from './core/types.js';
-import { ProviderError } from './core/types.js';
-import { deleteChat, listChats, loadCredentials, loadSettings, newChat, saveChat, saveCredentials, saveSettings, takeStoreWarnings, titleFrom } from './core/store.js';
-import { COMMAND_HELP, parseCommand, type Command } from './core/commands.js';
-import { formatCost } from './core/pricing.js';
-import { APP_DISPLAY_NAME } from './core/paths.js';
-import { PROVIDERS, PROVIDER_ORDER, isConfigured, listModels, streamChat } from './providers/index.js';
-import { login, logout } from './auth/siwc.js';
+import {
+  APP_DISPLAY_NAME,
+  PROVIDERS,
+  PROVIDER_ORDER,
+  formatCost,
+  type Chat,
+  type ChatSummary,
+  type Events,
+  type ModelInfo,
+  type ProviderId,
+  type ProviderStatus,
+  type ServiceState,
+  type Settings,
+  type SettingsPatch,
+  type StreamPos,
+} from '@panallel/protocol';
+import { COMMAND_HELP, parseCommand, type Command } from './commands.js';
+import { newChatId, type ServiceLink } from './service.js';
 import { buildChatLines } from './render/chatLines.js';
 import { wrapLines } from './render/markdown.js';
 import { TextInput, visibleInputLines } from './ui/TextInput.js';
@@ -36,7 +46,39 @@ function spread(left: string, right: string, width: number): string {
   return left + ' '.repeat(gap) + right;
 }
 
-export function App({ onQuit }: { onQuit: () => void }) {
+/** A chat that exists only here until its first message is sent. */
+function draftChat(): Chat {
+  const now = new Date().toISOString();
+  return { id: newChatId(), title: 'New chat', createdAt: now, updatedAt: now, messages: [] };
+}
+
+function withChat(list: ChatSummary[], chat: Chat): ChatSummary[] {
+  if (!chat.messages.length) return list;
+  const s: ChatSummary = { id: chat.id, title: chat.title, updatedAt: chat.updatedAt };
+  return [s, ...list.filter((c) => c.id !== chat.id)].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+function applyDelta(c: Chat, d: Events['chat.delta']): Chat {
+  const m = c.messages[d.index];
+  if (!m) return c;
+  const messages = c.messages.slice();
+  messages[d.index] = {
+    ...m,
+    content: m.content + (d.content ?? ''),
+    reasoning: d.reasoning ? (m.reasoning ?? '') + d.reasoning : m.reasoning,
+  };
+  return { ...c, messages };
+}
+
+function applyPatch(s: Settings, patch: SettingsPatch): Settings {
+  const { currency, ...rest } = patch;
+  const next: Settings = { ...s, ...rest };
+  if (currency === null) delete next.currency;
+  else if (currency) next.currency = currency;
+  return next;
+}
+
+export function App({ link, initial, onQuit }: { link: ServiceLink; initial: ServiceState; onQuit: () => void }) {
   const { stdout } = useStdout();
   const [size, setSize] = useState({ cols: stdout.columns || 100, rows: stdout.rows || 30 });
   useEffect(() => {
@@ -47,17 +89,22 @@ export function App({ onQuit }: { onQuit: () => void }) {
     };
   }, [stdout]);
 
-  const [settings, setSettings] = useState<Settings>(() => loadSettings());
-  const credsRef = useRef<Credentials>(loadCredentials());
-  const [, setCredsVersion] = useState(0);
-  const saveCreds = useCallback((c: Credentials) => {
-    credsRef.current = c;
-    saveCredentials(c);
-    setCredsVersion((v) => v + 1);
+  const [settings, setSettings] = useState<Settings>(initial.settings);
+  // Kept in a ref too, so code running right after a change sees the new list.
+  const providersRef = useRef<ProviderStatus[]>(initial.providers);
+  const [providers, setProvidersState] = useState<ProviderStatus[]>(initial.providers);
+  const setProviders = useCallback((list: ProviderStatus[]) => {
+    providersRef.current = list;
+    setProvidersState(list);
   }, []);
+  const isConfigured = (id: ProviderId) => Boolean(providers.find((p) => p.id === id)?.configured);
 
-  const [chats, setChats] = useState<Chat[]>(() => listChats());
-  const [current, setCurrent] = useState<Chat>(() => newChat());
+  const [chats, setChats] = useState<ChatSummary[]>(initial.chats);
+  const [busyChats, setBusyChats] = useState<Set<string>>(() => new Set(initial.streaming));
+  const [current, setCurrent] = useState<Chat>(draftChat);
+  // The chat on screen and the reply being written in it, for event handlers.
+  const currentIdRef = useRef(current.id);
+  const streamRef = useRef<{ chatId: string; index: number; seq: number } | null>(null);
   const [mode, setMode] = useState<Mode>('input');
   const [sidebarIndex, setSidebarIndex] = useState(0);
   const [input, setInput] = useState('');
@@ -68,8 +115,8 @@ export function App({ onQuit }: { onQuit: () => void }) {
   const [keyPrompt, setKeyPrompt] = useState<{ provider: 'deepseek' | 'openai'; value: string } | null>(null);
   const [picker, setPicker] = useState<{ loading: boolean; items: PickerItem[]; index: number }>({ loading: false, items: [], index: 0 });
   const [loginUrl, setLoginUrl] = useState<string>();
-  const abortRef = useRef<AbortController | null>(null);
-  const loginAbortRef = useRef<AbortController | null>(null);
+  const loginActiveRef = useRef(false);
+  const loginWaiterRef = useRef<((r: Events['login.finished']) => void) | undefined>(undefined);
   const noticeTimer = useRef<NodeJS.Timeout | undefined>(undefined);
 
   const flash = useCallback((text: string, tone: Tone = 'info', ms = 6000) => {
@@ -78,110 +125,116 @@ export function App({ onQuit }: { onQuit: () => void }) {
     noticeTimer.current = setTimeout(() => setNotice(null), ms);
   }, []);
 
-  const updateSettings = useCallback((patch: Partial<Settings>) => {
-    setSettings((s) => {
-      const next = { ...s, ...patch };
-      saveSettings(next);
-      return next;
-    });
+  const updateSettings = useCallback(
+    (patch: SettingsPatch) => {
+      setSettings((s) => applyPatch(s, patch));
+      link.call('settings.set', { patch }).catch((err: Error) => flash(`Could not save the settings: ${err.message}`, 'error'));
+    },
+    [flash, link],
+  );
+
+  /** Puts a chat on screen, with the position of its reply if one is being written. */
+  const showChat = useCallback((chat: Chat, streaming?: StreamPos) => {
+    currentIdRef.current = chat.id;
+    streamRef.current = streaming ? { chatId: chat.id, index: streaming.index, seq: streaming.seq } : null;
+    setStreamingIndex(streaming?.index);
+    setCurrent(chat);
+    setScroll(0);
   }, []);
 
-  // Damaged data files are set aside by the store; tell the user where they went.
-  const showStoreWarnings = useCallback(() => {
-    const w = takeStoreWarnings();
-    if (w.length) flash(w.join(' '), 'error', 20000);
-  }, [flash]);
-  useEffect(showStoreWarnings, [showStoreWarnings]);
+  /** Loads the chat again from the service, for when an update was missed. */
+  const resync = useCallback(
+    (id: string) => {
+      link.call('chat.get', { id }).then(
+        (snap) => {
+          if (currentIdRef.current === id) showChat(snap.chat, snap.streaming);
+        },
+        () => undefined,
+      );
+    },
+    [link, showChat],
+  );
 
-  const refreshChats = useCallback(() => {
-    setChats(listChats());
-    showStoreWarnings();
-  }, [showStoreWarnings]);
+  // Damaged data files are set aside by the service; tell the user where they went.
+  useEffect(() => {
+    if (initial.warnings.length) flash(initial.warnings.join(' '), 'error', 20000);
+  }, [flash, initial]);
+
+  // ---------- Updates from the service ----------
+  useEffect(() => {
+    const offs = [
+      link.on('chat.updated', ({ chat, streaming }) => {
+        setChats((list) => withChat(list, chat));
+        setBusyChats((set) => {
+          if (Boolean(streaming) === set.has(chat.id)) return set;
+          const next = new Set(set);
+          if (streaming) next.add(chat.id);
+          else next.delete(chat.id);
+          return next;
+        });
+        if (chat.id !== currentIdRef.current) return;
+        streamRef.current = streaming ? { chatId: chat.id, index: streaming.index, seq: streaming.seq } : null;
+        setStreamingIndex(streaming?.index);
+        setCurrent(chat);
+      }),
+      link.on('chat.delta', (d) => {
+        const s = streamRef.current;
+        if (!s || s.chatId !== d.chatId || d.seq <= s.seq) return;
+        if (d.seq !== s.seq + 1) return resync(d.chatId);
+        s.seq = d.seq;
+        setCurrent((c) => (c.id === d.chatId ? applyDelta(c, d) : c));
+      }),
+      link.on('chat.deleted', ({ id }) => {
+        setChats((list) => list.filter((c) => c.id !== id));
+        if (id === currentIdRef.current) showChat(draftChat());
+      }),
+      link.on('settings.updated', ({ settings: s }) => setSettings(s)),
+      link.on('providers.updated', ({ providers: list }) => setProviders(list)),
+      link.on('login.finished', (r) => loginWaiterRef.current?.(r)),
+      link.on('warning', ({ message }) => flash(message, 'error', 20000)),
+      link.onStatus((status) => {
+        if (status === 'lost') {
+          loginWaiterRef.current?.({ ok: false, message: 'Lost the connection to the Panallel service.' });
+          flash('Lost the connection to the Panallel service. Reconnecting…', 'error', 60000);
+          return;
+        }
+        link.call('state.get', {}).then((st) => {
+          setSettings(st.settings);
+          setProviders(st.providers);
+          setChats(st.chats);
+          setBusyChats(new Set(st.streaming));
+          flash(st.warnings.length ? st.warnings.join(' ') : 'Reconnected to the Panallel service.', st.warnings.length ? 'error' : 'ok');
+          const id = currentIdRef.current;
+          if (st.chats.some((c) => c.id === id)) resync(id);
+          else {
+            streamRef.current = null;
+            setStreamingIndex(undefined);
+            setCurrent((c) => (c.messages.length ? draftChat() : c));
+          }
+        }, () => undefined);
+      }),
+    ];
+    return () => offs.forEach((off) => off());
+  }, [flash, link, resync, setProviders, showChat]);
+
   const streaming = streamingIndex !== undefined;
 
   // ---------- Sending messages ----------
+  // The service writes the reply and sends it back as events, even if this window closes.
   const sendMessage = useCallback(
     async (text: string) => {
       if (streaming) {
         flash('Wait for the reply to finish before sending another message, or press Esc to stop it.', 'error');
         return;
       }
-      const provider = settings.provider;
-      const meta = PROVIDERS[provider];
-      if (!isConfigured(provider, credsRef.current)) {
-        flash(`${meta.label} is not set up. Type ${meta.setupCmd} to get started (${meta.setupWhere}).`, 'error', 10000);
-        return;
-      }
-      const now = new Date().toISOString();
-      const userMsg: ChatMessage = { role: 'user', content: text, createdAt: now };
-      const reply: ChatMessage = { role: 'assistant', content: '', provider, model: settings.model, createdAt: now };
-      const chat: Chat = {
-        ...current,
-        title: current.messages.length ? current.title : titleFrom(text),
-        updatedAt: now,
-        messages: [...current.messages, userMsg, reply],
-      };
-      const idx = chat.messages.length - 1;
-      setCurrent(chat);
-      setStreamingIndex(idx);
       setScroll(0);
-
-      const ctrl = new AbortController();
-      abortRef.current = ctrl;
-      const buf: { content: string; reasoning: string; usage?: Usage; cost?: number; error?: string } = { content: '', reasoning: '' };
-      const flush = () =>
-        setCurrent((c) =>
-          c.id !== chat.id
-            ? c
-            : {
-                ...c,
-                messages: c.messages.map((m, i) =>
-                  i === idx ? { ...m, content: buf.content, reasoning: buf.reasoning || undefined, usage: buf.usage, costUsd: buf.cost, error: buf.error } : m,
-                ),
-              },
-        );
-      // Update the screen ~12 times a second instead of on every chunk (less flicker).
-      const timer = setInterval(flush, 80);
       try {
-        const events = streamChat(
-          provider,
-          credsRef.current,
-          saveCreds,
-          {
-            model: settings.model,
-            messages: chat.messages.slice(0, idx),
-            system: settings.systemPrompt || undefined,
-            thinking: settings.thinking && meta.supportsThinking,
-            effort: settings.effort,
-          },
-          ctrl.signal,
-        );
-        for await (const ev of events) {
-          if (ev.type === 'text') buf.content += ev.text;
-          else if (ev.type === 'reasoning') buf.reasoning += ev.text;
-          else if (ev.type === 'usage') {
-            buf.usage = ev.usage;
-            buf.cost = ev.costUsd;
-          }
-        }
+        await link.call('chat.send', { chatId: current.id, text });
       } catch (err) {
-        const e = err as ProviderError;
-        buf.error = e.code === 'aborted' || ctrl.signal.aborted ? 'Stopped.' : e.message;
-      } finally {
-        clearInterval(timer);
-        flush();
-        abortRef.current = null;
-        setStreamingIndex(undefined);
-        setCurrent((c) => {
-          if (c.id !== chat.id) return c;
-          const saved = { ...c, updatedAt: new Date().toISOString() };
-          saveChat(saved);
-          return saved;
-        });
-        refreshChats();
+        flash((err as Error).message, 'error', 10000);
       }
     },
-    [current, flash, refreshChats, saveCreds, settings, streaming],
+    [current.id, flash, link, streaming],
   );
 
   // ---------- Model picker ----------
@@ -191,12 +244,12 @@ export function App({ onQuit }: { onQuit: () => void }) {
     const items: PickerItem[] = [];
     for (const id of PROVIDER_ORDER) {
       const meta = PROVIDERS[id];
-      if (!isConfigured(id, credsRef.current)) {
+      if (!providersRef.current.find((p) => p.id === id)?.configured) {
         items.push({ kind: 'header', label: meta.label, hint: `not set up · ${meta.setupCmd}` });
         continue;
       }
       try {
-        const models = await listModels(id, credsRef.current, saveCreds);
+        const models = await link.call('models.list', { provider: id });
         items.push({ kind: 'header', label: meta.label, hint: models.length ? undefined : 'no models found' });
         for (const m of models) items.push({ kind: 'model', model: m });
       } catch (err) {
@@ -206,7 +259,7 @@ export function App({ onQuit }: { onQuit: () => void }) {
     const curIdx = items.findIndex((it) => it.kind === 'model' && it.model.provider === settings.provider && it.model.id === settings.model);
     const firstIdx = items.findIndex((it) => it.kind === 'model');
     setPicker({ loading: false, items, index: curIdx >= 0 ? curIdx : Math.max(0, firstIdx) });
-  }, [saveCreds, settings.model, settings.provider]);
+  }, [link, settings.model, settings.provider]);
 
   const movePicker = (dir: 1 | -1) =>
     setPicker((p) => {
@@ -219,26 +272,23 @@ export function App({ onQuit }: { onQuit: () => void }) {
     });
 
   // ---------- ChatGPT sign-in ----------
+  // The service waits for the browser to come back; this window only opens the page.
   const doLogin = useCallback(async () => {
-    if (loginAbortRef.current) return;
-    const ctrl = new AbortController();
-    loginAbortRef.current = ctrl;
+    if (loginActiveRef.current) return;
+    loginActiveRef.current = true;
     setLoginUrl(undefined);
     setMode('login');
+    const finished = new Promise<Events['login.finished']>((resolve) => (loginWaiterRef.current = resolve));
     try {
-      const prev = credsRef.current.chatgpt;
-      const rec = await login({
-        hostId: settings.hostId!,
-        existing: prev?.client_id ? prev : undefined,
-        onUrl: setLoginUrl,
-        openBrowser: (u) => open(u),
-        signal: ctrl.signal,
-      });
-      saveCreds({ ...credsRef.current, chatgpt: rec });
-      if (rec.planUsage) {
-        flash(`Connected to ChatGPT${rec.email ? ` (${rec.email})` : ''}. Plan usage is on.`, 'ok', 8000);
+      const { url } = await link.call('login.start', { provider: 'chatgpt' });
+      setLoginUrl(url);
+      open(url).catch(() => undefined);
+      const r = await finished;
+      if (!r.ok) throw new Error(r.message ?? 'ChatGPT sign-in failed.');
+      if (r.planUsage) {
+        flash(`Connected to ChatGPT${r.email ? ` (${r.email})` : ''}. Plan usage is on.`, 'ok', 8000);
         try {
-          const models = await listModels('chatgpt', credsRef.current, saveCreds);
+          const models = await link.call('models.list', { provider: 'chatgpt' });
           if (models[0]) updateSettings({ provider: 'chatgpt', model: models[0].id });
         } catch {
           // if the model list fails, the user can pick one in the picker
@@ -249,36 +299,38 @@ export function App({ onQuit }: { onQuit: () => void }) {
     } catch (err) {
       flash((err as Error).message, 'error', 10000);
     } finally {
-      loginAbortRef.current = null;
+      loginActiveRef.current = false;
+      loginWaiterRef.current = undefined;
       setMode('input');
     }
-  }, [flash, saveCreds, settings.hostId, updateSettings]);
+  }, [flash, link, updateSettings]);
 
   const doLogout = useCallback(async () => {
-    const rec = credsRef.current.chatgpt;
-    if (!rec?.access_token) {
+    if (!providersRef.current.find((p) => p.id === 'chatgpt')?.configured) {
       flash('You are not connected to ChatGPT.');
       return;
     }
-    const { revoked } = await logout(rec);
-    saveCreds({ ...credsRef.current, chatgpt: { ...rec, access_token: undefined, refresh_token: undefined, expires_at: undefined } });
-    if (settings.provider === 'chatgpt') updateSettings({ provider: 'deepseek', model: 'deepseek-flash' });
-    flash(
-      revoked
-        ? 'Disconnected from ChatGPT.'
-        : 'The local session was removed, but OpenAI did not confirm the revocation. You can disconnect the app in ChatGPT Settings > Security.',
-      revoked ? 'ok' : 'error',
-      10000,
-    );
-  }, [flash, saveCreds, settings.provider, updateSettings]);
+    try {
+      const { revoked } = await link.call('logout', { provider: 'chatgpt' });
+      if (settings.provider === 'chatgpt') updateSettings({ provider: 'deepseek', model: 'deepseek-flash' });
+      flash(
+        revoked
+          ? 'Disconnected from ChatGPT.'
+          : 'The local session was removed, but OpenAI did not confirm the revocation. You can disconnect the app in ChatGPT Settings > Security.',
+        revoked ? 'ok' : 'error',
+        10000,
+      );
+    } catch (err) {
+      flash((err as Error).message, 'error', 10000);
+    }
+  }, [flash, link, settings.provider, updateSettings]);
 
   // ---------- Commands ----------
+  // A reply being written keeps going in the background.
   const startNewChat = useCallback(() => {
-    if (streaming) return flash('Wait for the reply to finish, or press Esc to stop it.', 'error');
-    setCurrent(newChat());
-    setScroll(0);
+    showChat(draftChat());
     setMode('input');
-  }, [flash, streaming]);
+  }, [showChat]);
 
   const runCommand = useCallback(
     (cmd: Command) => {
@@ -311,7 +363,7 @@ export function App({ onQuit }: { onQuit: () => void }) {
             return flash(c ? `Costs also shown in ${c.code}: 1 USD = ${c.rate} ${c.code}` : 'Costs are shown in USD only. Example: /currency EUR 0.92');
           }
           if (cmd.value === null) {
-            updateSettings({ currency: undefined });
+            updateSettings({ currency: null });
             return flash('Costs are shown in USD only.', 'ok');
           }
           updateSettings({ currency: cmd.value });
@@ -345,18 +397,25 @@ export function App({ onQuit }: { onQuit: () => void }) {
   const saveKey = (value: string) => {
     if (!keyPrompt) return;
     const key = value.trim();
+    const p = keyPrompt.provider;
     setKeyPrompt(null);
     setMode('input');
     if (!key) return flash('No key entered.', 'error');
-    const p = keyPrompt.provider;
-    saveCreds({ ...credsRef.current, [p]: { apiKey: key } });
-    if (p === 'deepseek') {
-      if (settings.provider !== 'deepseek' && !isConfigured(settings.provider, credsRef.current)) updateSettings({ provider: 'deepseek', model: 'deepseek-flash' });
-      flash('DeepSeek key saved. You can start typing right away.', 'ok');
-    } else {
-      flash('OpenAI key saved. Pick a model to use it.', 'ok');
-      void openPicker();
-    }
+    // The key goes to the service once and is never sent back.
+    link.call('keys.set', { provider: p, apiKey: key }).then(
+      (list) => {
+        setProviders(list);
+        if (p === 'deepseek') {
+          const currentReady = list.find((x) => x.id === settings.provider)?.configured;
+          if (settings.provider !== 'deepseek' && !currentReady) updateSettings({ provider: 'deepseek', model: 'deepseek-flash' });
+          flash('DeepSeek key saved. You can start typing right away.', 'ok');
+        } else {
+          flash('OpenAI key saved. Pick a model to use it.', 'ok');
+          void openPicker();
+        }
+      },
+      (err: Error) => flash(`The key was not saved: ${err.message}`, 'error'),
+    );
   };
 
   // ---------- Layout ----------
@@ -383,17 +442,23 @@ export function App({ onQuit }: { onQuit: () => void }) {
   const visible = lines.slice(start, start + chatInnerH);
 
   const sidebarItems = useMemo(() => [{ id: '__new', title: '+ New chat' }, ...chats.map((c) => ({ id: c.id, title: c.title }))], [chats]);
+  const openChat = (id: string) => {
+    if (id === current.id) return;
+    link.call('chat.get', { id }).then(
+      (snap) => showChat(snap.chat, snap.streaming),
+      (err: Error) => flash(err.message, 'error'),
+    );
+  };
 
   // ---------- Keyboard ----------
   useInput((inp, key) => {
+    // Quitting leaves replies running in the service; they are saved when done.
     if (key.ctrl && inp === 'c') {
-      abortRef.current?.abort();
-      loginAbortRef.current?.abort();
       onQuit();
       return;
     }
     if (mode === 'login') {
-      if (key.escape) loginAbortRef.current?.abort();
+      if (key.escape) link.call('login.cancel', {}).catch(() => undefined);
       return;
     }
     if (mode === 'prompt') {
@@ -405,11 +470,14 @@ export function App({ onQuit }: { onQuit: () => void }) {
     }
     if (mode === 'confirm') {
       if (inp === 'y' || inp === 'Y') {
-        deleteChat(current.id);
-        setCurrent(newChat());
-        refreshChats();
+        const id = current.id;
+        showChat(draftChat());
+        setChats((list) => list.filter((c) => c.id !== id));
         setMode('input');
-        flash('Chat deleted.', 'ok');
+        link.call('chat.delete', { id }).then(
+          () => flash('Chat deleted.', 'ok'),
+          (err: Error) => flash(err.message, 'error'),
+        );
       } else if (inp === 'n' || inp === 'N' || key.escape) setMode('input');
       return;
     }
@@ -433,7 +501,7 @@ export function App({ onQuit }: { onQuit: () => void }) {
     }
 
     if (key.escape) {
-      if (abortRef.current) abortRef.current.abort();
+      if (streaming) link.call('chat.stop', { chatId: current.id }).catch(() => undefined);
       else if (mode === 'sidebar') setMode('input');
       return;
     }
@@ -455,13 +523,8 @@ export function App({ onQuit }: { onQuit: () => void }) {
       else if (key.return) {
         const it = sidebarItems[sidebarIndex];
         if (!it) return;
-        if (streaming) return flash('You can\'t switch chats while a reply is streaming.', 'error');
         if (it.id === '__new') startNewChat();
-        else {
-          const c = chats.find((x) => x.id === it.id);
-          if (c) setCurrent(c);
-          setScroll(0);
-        }
+        else openChat(it.id);
         setMode('input');
       }
       return;
@@ -474,7 +537,7 @@ export function App({ onQuit }: { onQuit: () => void }) {
 
   // ---------- Views ----------
   const meta = PROVIDERS[settings.provider];
-  const configured = isConfigured(settings.provider, credsRef.current);
+  const configured = isConfigured(settings.provider);
   const chatCost = current.messages.reduce((sum, m) => sum + (m.costUsd ?? 0), 0);
   const hasCost = current.messages.some((m) => m.costUsd !== undefined);
 
@@ -486,8 +549,9 @@ export function App({ onQuit }: { onQuit: () => void }) {
     out.push(chalk.bold('  Connections'));
     for (const id of PROVIDER_ORDER) {
       const p = PROVIDERS[id];
-      const ok = isConfigured(id, credsRef.current);
-      const extra = id === 'chatgpt' && ok && credsRef.current.chatgpt?.email ? chalk.gray(` (${credsRef.current.chatgpt.email})`) : '';
+      const status = providers.find((x) => x.id === id);
+      const ok = Boolean(status?.configured);
+      const extra = ok && status?.email ? chalk.gray(` (${status.email})`) : '';
       out.push(ok ? `   ${chalk.green('✓')} ${p.label}${extra}` : `   ${chalk.gray('○')} ${p.label.padEnd(24)}${chalk.yellow(p.setupCmd.padEnd(20))}${chalk.gray(p.setupWhere)}`);
     }
     out.push('');
@@ -616,7 +680,8 @@ export function App({ onQuit }: { onQuit: () => void }) {
                 const idx = Math.max(0, from) + i;
                 const isCurrent = it.id === current.id;
                 const label = truncate(it.title, sidebarW - 7);
-                const text = `${isCurrent ? '●' : ' '} ${label}`;
+                // ◌ marks chats with a reply being written in the background.
+                const text = `${isCurrent ? '●' : busyChats.has(it.id) ? '◌' : ' '} ${label}`;
                 if (mode === 'sidebar' && idx === sidebarIndex) return <Text key={it.id} inverse wrap="truncate">{text}</Text>;
                 return (
                   <Text key={it.id} wrap="truncate" color={it.id === '__new' ? 'cyan' : isCurrent ? 'white' : 'gray'}>

@@ -1,17 +1,4 @@
 {
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "jsx": "react-jsx",
-    "outDir": "dist",
-    "rootDir": "src",
-    "strict": true,
-    "esModuleInterop": true,
-    "skipLibCheck": true,
-    "resolveJsonModule": true,
-    "sourceMap": false,
-    "declaration": false
-  },
-  "include": ["src"]
+  "files": [],
+  "references": [{ "path": "packages/protocol" }, { "path": "packages/host" }, { "path": "packages/tui" }]
 }

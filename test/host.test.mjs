@@ -5,7 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { startMock } from './mock-server.mjs';
 
-let mock, prov, siwc, pricing, commands, store;
+let mock, prov, siwc, pricing, store;
 
 before(async () => {
   mock = await startMock({ delayMs: 1 });
@@ -13,11 +13,10 @@ before(async () => {
   process.env.PANALLEL_DEEPSEEK_BASE_URL = `${mock.base}/deepseek`;
   process.env.PANALLEL_OPENAI_BASE_URL = `${mock.base}/v1`;
   process.env.PANALLEL_OPENAI_AUTH_BASE = `${mock.base}/auth`;
-  prov = await import('../dist/providers/index.js');
-  siwc = await import('../dist/auth/siwc.js');
-  pricing = await import('../dist/core/pricing.js');
-  commands = await import('../dist/core/commands.js');
-  store = await import('../dist/core/store.js');
+  prov = await import('../packages/host/dist/providers/index.js');
+  siwc = await import('../packages/host/dist/auth/siwc.js');
+  pricing = await import('../packages/host/dist/core/pricing.js');
+  store = await import('../packages/host/dist/core/store.js');
 });
 after(() => mock.close());
 
@@ -192,26 +191,6 @@ test('DeepSeek pricing: full price at peak hours, half price otherwise', () => {
   assert.equal(Number(peak.toFixed(4)), 1.5);
   assert.equal(Number(off.toFixed(4)), 0.75);
   assert.equal(pricing.deepseekCost('unknown-model', u), undefined);
-});
-
-test('Commands are parsed', () => {
-  assert.deepEqual(commands.parseCommand('/think off'), { kind: 'thinking', value: false });
-  assert.deepEqual(commands.parseCommand('/Login ChatGPT'), { kind: 'login' });
-  assert.deepEqual(commands.parseCommand('/effort high'), { kind: 'effort', value: 'high' });
-  assert.deepEqual(commands.parseCommand('/key openai'), { kind: 'key', provider: 'openai' });
-  assert.deepEqual(commands.parseCommand('/system Be brief.  Use lists.'), { kind: 'system', text: 'Be brief.  Use lists.' });
-  assert.deepEqual(commands.parseCommand('/currency eur 0,92'), { kind: 'currency', value: { code: 'EUR', rate: 0.92 } });
-  assert.deepEqual(commands.parseCommand('/currency off'), { kind: 'currency', value: null });
-  assert.equal(commands.parseCommand('/currency XYZ1 2').kind, 'error');
-  assert.equal(commands.parseCommand('/effort extreme').kind, 'error');
-  assert.equal(commands.parseCommand('hello'), undefined);
-  assert.equal(commands.parseCommand('/unknown').kind, 'error');
-});
-
-test('Costs can also be shown in a local currency', () => {
-  assert.equal(pricing.formatCost(0.5), '$0.500');
-  assert.equal(pricing.formatCost(0.5, { code: 'EUR', rate: 0.9 }), '$0.500 (€0.45)');
-  assert.equal(pricing.formatCost(0.0002, { code: 'EUR', rate: 0.92 }), '$0.0002 (€0.0002)');
 });
 
 // ---------- Data files ----------

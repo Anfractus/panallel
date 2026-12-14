@@ -8,6 +8,7 @@ Panallel is built by [Anfractus](https://github.com/Anfractus).
 
 ## Why Panallel
 
+- **Replies keep going.** Close the window in the middle of a long answer and Panallel finishes it anyway. Open Panallel again and the full reply is waiting. You can also start a new chat while another reply is still being written.
 - **Every model, one window.** DeepSeek, ChatGPT and the OpenAI API side by side. Press `ctrl+p` and pick another model mid-conversation.
 - **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed.
 - **Know what you spend.** Every pay-as-you-go reply shows its token count and cost, plus a running total for the chat. DeepSeek's peak and off-peak prices are applied automatically, and you can show costs in your own currency too.
@@ -28,7 +29,7 @@ DeepSeek includes the latest `deepseek-flash` (V4.1 Flash) and the most capable 
 
 ## Install
 
-You need [Node.js](https://nodejs.org) 20 or newer.
+You need [Node.js](https://nodejs.org) 20.6 or newer.
 
 ```bash
 git clone https://github.com/Anfractus/Panallel.git
@@ -93,6 +94,19 @@ Type `/key openai`, paste a key from [platform.openai.com](https://platform.open
 | `esc` | Stop a streaming reply, close a panel |
 | `ctrl+c` | Quit |
 
+## The background service
+
+Your chats, keys and sign-ins are handled by a small Panallel service that runs in the background on your computer. Every Panallel window connects to it, which is why a reply keeps going after you close the window, and why two windows show the same chats live.
+
+You never have to manage it: Panallel starts it when needed, and it exits by itself after 30 minutes with no window open and nothing running. If you want to check on it:
+
+```bash
+panallel service status   # is it running, and is anything being written?
+panallel service stop     # stop it (replies in progress are saved first)
+```
+
+The service only accepts connections from your own user account on this computer.
+
 ## Your data
 
 Everything Panallel stores lives in one folder on your computer:
@@ -101,7 +115,7 @@ Everything Panallel stores lives in one folder on your computer:
 - macOS: `~/Library/Preferences/panallel/`
 - Linux: `~/.config/panallel/`
 
-`settings.json` holds your preferences, `credentials.json` holds your keys and ChatGPT session (readable only by your user), and `chats/` holds your conversations. Set `PANALLEL_HOME` to use a different folder.
+`settings.json` holds your preferences, `credentials.json` holds your keys and ChatGPT session (readable only by your user), and `chats/` holds your conversations. `service-token` lets Panallel windows prove to the background service that they belong to you, and `service.log` records when the service starts and stops (never your messages or keys). Set `PANALLEL_HOME` to use a different folder.
 
 If one of these files is ever damaged, Panallel never overwrites it. It moves the file aside as `<name>.corrupt-<time>`, tells you where it went, and starts fresh, so your keys and chats can always be recovered.
 
@@ -109,7 +123,8 @@ If one of these files is ever damaged, Panallel never overwrites it. It moves th
 
 - [ ] **Panallel for desktop** on Windows, macOS and Linux, with two sides: **Chat** for conversations and **Code** for terminals and coding agents
 - [ ] Real shell terminals inside Panallel, powered by [panallel-core](https://github.com/Anfractus/panallel-core)
-- [ ] Chats and coding agents that keep running after you close the window. Start a chat in your terminal and pick it up in the desktop app
+- [x] Chats that keep running after you close the window
+- [ ] Coding agents that keep running after you close the window. Start a chat in your terminal and pick it up in the desktop app
 - [ ] See what your agents changed: a file tree, a file viewer and side-by-side diffs
 - [ ] Remote machines: run your agents on your own server over SSH, even while your laptop is off
 - [ ] Notifications the moment an agent finishes or needs you
@@ -124,8 +139,16 @@ If one of these files is ever damaged, Panallel never overwrites it. It moves th
 
 ```bash
 npm install
-npm test        # builds and runs the test suite against a local mock server
+npm test        # builds every package and runs the tests against a local mock server
 ```
+
+The project is a set of packages:
+
+| Package | What it is |
+|---|---|
+| `packages/protocol` | The messages the service and the apps exchange, plus shared types |
+| `packages/host` | The background chat service: models, keys, sign-in and chat history |
+| `packages/tui` | The `panallel` terminal app |
 
 The tests never call the real APIs. On macOS and Linux you can also drive the full interface in a virtual terminal and save screenshots of every step:
 

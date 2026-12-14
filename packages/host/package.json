@@ -1,0 +1,19 @@
+{
+  "name": "@panallel/host",
+  "version": "0.1.0",
+  "description": "The Panallel chat service: models, keys, sign-in and chat history",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./main": "./dist/main.js"
+  },
+  "dependencies": {
+    "@panallel/protocol": "0.1.0",
+    "jose": "^6.3.1",
+    "openai": "^7.74.0"
+  }
+}

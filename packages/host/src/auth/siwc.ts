@@ -12,7 +12,7 @@ import type { AddressInfo } from 'node:net';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import type { ChatGptRecord } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
-import { APP_DISPLAY_NAME } from '../core/paths.js';
+import { APP_DISPLAY_NAME } from '@panallel/protocol';
 
 const AUTH_BASE = process.env.PANALLEL_OPENAI_AUTH_BASE ?? 'https://auth.openai.com';
 export const OPENAI_RESOURCE = 'https://api.openai.com/v1';

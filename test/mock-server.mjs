@@ -1,6 +1,8 @@
 // Fake DeepSeek + OpenAI + OpenAI sign-in server for tests.
 // Exercises streaming, sign-in and error cases without touching the real services.
 import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 
@@ -189,7 +191,7 @@ export async function startMock({ port = 0, delayMs = 15 } = {}) {
 }
 
 // When run directly, listen as a separate process (for the UI check).
-if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const m = await startMock({ port: Number(process.env.PORT ?? 0), delayMs: Number(process.env.DELAY ?? 40) });
   console.log(m.base);
 }

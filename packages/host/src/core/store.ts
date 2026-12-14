@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { paths } from './paths.js';
-import type { Chat, Credentials, Settings } from './types.js';
+import { paths } from '@panallel/protocol';
+import type { Chat, Credentials, StoredSettings } from './types.js';
 
 function ensureDir(dir: string) {
   fs.mkdirSync(dir, { recursive: true });
@@ -71,7 +71,7 @@ function readJsonObject<T extends object>(file: string): Partial<T> | undefined 
   return undefined;
 }
 
-export const DEFAULT_SETTINGS: Settings = {
+export const DEFAULT_SETTINGS: StoredSettings = {
   provider: 'deepseek',
   model: 'deepseek-flash',
   thinking: true,
@@ -79,8 +79,8 @@ export const DEFAULT_SETTINGS: Settings = {
   systemPrompt: '',
 };
 
-export function loadSettings(): Settings {
-  const s: Settings = { ...DEFAULT_SETTINGS, ...readJsonObject<Settings>(paths.settings) };
+export function loadSettings(): StoredSettings {
+  const s: StoredSettings = { ...DEFAULT_SETTINGS, ...readJsonObject<StoredSettings>(paths.settings) };
   if (!s.hostId) {
     s.hostId = `urn:uuid:${randomUUID()}`;
     saveSettings(s);
@@ -88,7 +88,7 @@ export function loadSettings(): Settings {
   return s;
 }
 
-export function saveSettings(s: Settings) {
+export function saveSettings(s: StoredSettings) {
   writeAtomic(paths.settings, JSON.stringify(s, null, 2));
 }
 

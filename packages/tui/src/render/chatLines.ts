@@ -1,7 +1,5 @@
 import chalk from 'chalk';
-import type { ChatMessage, LocalCurrency } from '../core/types.js';
-import { formatCost } from '../core/pricing.js';
-import { PROVIDERS } from '../providers/index.js';
+import { PROVIDERS, formatCost, type ChatMessage, type LocalCurrency } from '@panallel/protocol';
 import { renderMarkdown, wrapLines } from './markdown.js';
 
 export interface LineOptions {

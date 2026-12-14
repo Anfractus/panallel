@@ -31,6 +31,13 @@ export interface Chat {
   messages: ChatMessage[];
 }
 
+/** What the chat list needs to know about a chat. */
+export interface ChatSummary {
+  id: string;
+  title: string;
+  updatedAt: string;
+}
+
 export interface ModelInfo {
   id: string;
   label: string;
@@ -56,49 +63,17 @@ export interface Settings {
   systemPrompt: string;
   /** When set, costs are also shown in this currency. */
   currency?: LocalCurrency;
-  /** Stable per-machine id used for Sign in with ChatGPT. */
-  hostId?: string;
 }
 
-export interface ChatGptRecord {
-  client_id: string;
-  ext_agent_host_id: string;
-  id_token?: string;
-  access_token?: string;
-  refresh_token?: string;
-  expires_in?: number;
-  expires_at?: number;
-  scopes?: string[];
-  saved_at?: string;
-  sub?: string;
+/** A change to the settings. `currency: null` turns the local currency off. */
+export type SettingsPatch = Partial<Omit<Settings, 'currency'>> & { currency?: LocalCurrency | null };
+
+/** Whether a provider is ready to use. Never contains keys or tokens. */
+export interface ProviderStatus {
+  id: ProviderId;
+  configured: boolean;
+  /** The signed-in account, for providers you sign in to. */
   email?: string;
-  /** True when the chatgpt.tokens.use.direct scope was granted. */
+  /** For ChatGPT: whether the plan may be used here. */
   planUsage?: boolean;
-}
-
-export interface Credentials {
-  deepseek?: { apiKey: string };
-  openai?: { apiKey: string };
-  chatgpt?: ChatGptRecord;
-}
-
-export type StreamEvent =
-  | { type: 'reasoning'; text: string }
-  | { type: 'text'; text: string }
-  | { type: 'usage'; usage: Usage; costUsd?: number }
-  | { type: 'done' };
-
-export interface StreamRequest {
-  model: string;
-  messages: ChatMessage[];
-  system?: string;
-  thinking: boolean;
-  effort: Effort;
-}
-
-export class ProviderError extends Error {
-  constructor(message: string, public code?: string, public status?: number) {
-    super(message);
-    this.name = 'ProviderError';
-  }
 }

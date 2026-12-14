@@ -2,7 +2,8 @@
 
 Usage: python3 test/tui_check.py <output_dir>
 Starts the mock server, opens the app in a 120x34 terminal, presses keys,
-and saves the screen text and a PNG image at every step.
+and saves the screen text and a PNG image at every step. The app starts the
+chat service for the test data folder; it is stopped at the end.
 """
 import os, sys, pty, time, select, fcntl, termios, struct, subprocess, tempfile, json
 import pyte
@@ -12,6 +13,7 @@ COLS, ROWS = 120, 34
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/tui"
 os.makedirs(OUT, exist_ok=True)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+APP = os.path.join(ROOT, "packages", "tui", "dist", "index.js")
 
 mock = subprocess.Popen(["node", os.path.join(ROOT, "test", "mock-server.mjs")],
                         env={**os.environ, "PORT": "47811", "DELAY": "35"}, stdout=subprocess.PIPE, text=True)
@@ -26,7 +28,7 @@ env = {**os.environ, "TERM": "xterm-256color", "FORCE_COLOR": "3", "COLORTERM": 
 
 pid, fd = pty.fork()
 if pid == 0:
-    os.execvpe("node", ["node", os.path.join(ROOT, "dist", "index.js")], env)
+    os.execvpe("node", ["node", APP], env)
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
 
 screen = pyte.Screen(COLS, ROWS)
@@ -149,6 +151,7 @@ try:
         print("settings:", f.read())
     print("credentials mode:", oct(os.stat(os.path.join(home, "credentials.json")).st_mode & 0o777))
     print("chats:", os.listdir(os.path.join(home, "chats")))
+    print("service token mode:", oct(os.stat(os.path.join(home, "service-token")).st_mode & 0o777))
 
     send("\x03", 1.0)  # ctrl+c
 finally:
@@ -156,4 +159,6 @@ finally:
         os.kill(pid, 9)
     except OSError:
         pass
+    # The chat service keeps running after the app quits; stop it.
+    subprocess.run(["node", APP, "service", "stop"], env=env)
     mock.terminate()

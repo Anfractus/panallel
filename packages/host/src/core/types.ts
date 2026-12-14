@@ -1,0 +1,62 @@
+import type { Effort, Settings, Usage, ChatMessage } from '@panallel/protocol';
+
+export type {
+  Chat,
+  ChatMessage,
+  Effort,
+  LocalCurrency,
+  ModelInfo,
+  ProviderId,
+  Role,
+  Settings,
+  Usage,
+} from '@panallel/protocol';
+
+/** Settings as stored on disk. Also holds this machine's id for Sign in with ChatGPT. */
+export interface StoredSettings extends Settings {
+  /** Stable per-machine id used for Sign in with ChatGPT. */
+  hostId?: string;
+}
+
+export interface ChatGptRecord {
+  client_id: string;
+  ext_agent_host_id: string;
+  id_token?: string;
+  access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
+  expires_at?: number;
+  scopes?: string[];
+  saved_at?: string;
+  sub?: string;
+  email?: string;
+  /** True when the chatgpt.tokens.use.direct scope was granted. */
+  planUsage?: boolean;
+}
+
+export interface Credentials {
+  deepseek?: { apiKey: string };
+  openai?: { apiKey: string };
+  chatgpt?: ChatGptRecord;
+}
+
+export type StreamEvent =
+  | { type: 'reasoning'; text: string }
+  | { type: 'text'; text: string }
+  | { type: 'usage'; usage: Usage; costUsd?: number }
+  | { type: 'done' };
+
+export interface StreamRequest {
+  model: string;
+  messages: ChatMessage[];
+  system?: string;
+  thinking: boolean;
+  effort: Effort;
+}
+
+export class ProviderError extends Error {
+  constructor(message: string, public code?: string, public status?: number) {
+    super(message);
+    this.name = 'ProviderError';
+  }
+}

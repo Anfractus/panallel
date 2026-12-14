@@ -1,4 +1,4 @@
-import type { LocalCurrency, Usage } from './types.js';
+import type { Usage } from './types.js';
 
 /**
  * DeepSeek prices (USD per 1M tokens).
@@ -41,22 +41,4 @@ export function deepseekCost(model: string, usage: Usage, at = new Date()): numb
   const hit = usage.cachedInputTokens ?? 0;
   const miss = Math.max(0, usage.inputTokens - hit);
   return ((hit * p.hit + miss * p.miss + usage.outputTokens * p.out) / 1e6) * factor;
-}
-
-export function formatCost(usd: number | undefined, local?: LocalCurrency): string {
-  if (usd === undefined) return '';
-  const dollars = usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(3)}`;
-  if (!local) return dollars;
-  try {
-    const amount = usd * local.rate;
-    const fmt = new Intl.NumberFormat('en', {
-      style: 'currency',
-      currency: local.code,
-      currencyDisplay: 'narrowSymbol',
-      maximumFractionDigits: amount < 0.01 ? 4 : 2,
-    });
-    return `${dollars} (${fmt.format(amount)})`;
-  } catch {
-    return dollars;
-  }
 }

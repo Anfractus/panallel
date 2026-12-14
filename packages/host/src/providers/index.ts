@@ -1,54 +1,26 @@
+import { PROVIDER_ORDER, type ProviderStatus } from '@panallel/protocol';
 import type { ChatGptRecord, Credentials, ModelInfo, ProviderId, StreamEvent, StreamRequest } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
 import { ensureFresh } from '../auth/siwc.js';
 import { listDeepSeekModels, streamDeepSeek } from './deepseek.js';
 import { listApiModels, listPlanModels, streamResponses } from './responses.js';
 
-export interface ProviderMeta {
-  id: ProviderId;
-  label: string;
-  /** "api" = pay as you go (cost is shown), "plan" = billed to a subscription. */
-  billing: 'api' | 'plan';
-  supportsThinking: boolean;
-  /** Setup command, e.g. "/key deepseek". */
-  setupCmd: string;
-  /** Where to get the key or what the sign-in needs. */
-  setupWhere: string;
-}
-
-export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
-  deepseek: {
-    id: 'deepseek',
-    label: 'DeepSeek',
-    billing: 'api',
-    supportsThinking: true,
-    setupCmd: '/key deepseek',
-    setupWhere: 'key: platform.deepseek.com/api_keys',
-  },
-  chatgpt: {
-    id: 'chatgpt',
-    label: 'ChatGPT (subscription)',
-    billing: 'plan',
-    supportsThinking: false,
-    setupCmd: '/login chatgpt',
-    setupWhere: 'needs a Plus or Pro plan',
-  },
-  openai: {
-    id: 'openai',
-    label: 'OpenAI (API key)',
-    billing: 'api',
-    supportsThinking: false,
-    setupCmd: '/key openai',
-    setupWhere: 'key: platform.openai.com/api-keys',
-  },
-};
-
-export const PROVIDER_ORDER: ProviderId[] = ['deepseek', 'chatgpt', 'openai'];
-
 export function isConfigured(id: ProviderId, c: Credentials): boolean {
   if (id === 'deepseek') return Boolean(c.deepseek?.apiKey);
   if (id === 'openai') return Boolean(c.openai?.apiKey);
   return Boolean(c.chatgpt?.access_token);
+}
+
+/** What apps may know about each provider: never keys or tokens. */
+export function providerStatus(c: Credentials): ProviderStatus[] {
+  return PROVIDER_ORDER.map((id) => {
+    const status: ProviderStatus = { id, configured: isConfigured(id, c) };
+    if (id === 'chatgpt' && status.configured) {
+      status.email = c.chatgpt?.email;
+      status.planUsage = Boolean(c.chatgpt?.planUsage);
+    }
+    return status;
+  });
 }
 
 type SaveCreds = (c: Credentials) => void;

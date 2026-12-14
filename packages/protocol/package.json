@@ -1,0 +1,16 @@
+{
+  "name": "@panallel/protocol",
+  "version": "0.1.0",
+  "description": "Types and messages shared by the Panallel chat service and its apps",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "env-paths": "^3.0.0"
+  }
+}
