@@ -107,9 +107,12 @@ If one of these files is ever damaged, Panallel never overwrites it. It moves th
 
 ## Roadmap
 
+- [ ] **Panallel for desktop** on Windows, macOS and Linux, with two sides: **Chat** for conversations and **Code** for terminals and coding agents
 - [ ] Real shell terminals inside Panallel, powered by [panallel-core](https://github.com/Anfractus/panallel-core)
-- [ ] Chats and coding agents that keep running after you close the window
+- [ ] Chats and coding agents that keep running after you close the window. Start a chat in your terminal and pick it up in the desktop app
+- [ ] See what your agents changed: a file tree, a file viewer and side-by-side diffs
 - [ ] Remote machines: run your agents on your own server over SSH, even while your laptop is off
+- [ ] Notifications the moment an agent finishes or needs you
 - [ ] Claude (with an API key)
 - [ ] Local models: Ollama, llama.cpp, LM Studio
 - [ ] Gemini
