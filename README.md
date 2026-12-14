@@ -103,6 +103,8 @@ Everything Panallel stores lives in one folder on your computer:
 
 `settings.json` holds your preferences, `credentials.json` holds your keys and ChatGPT session (readable only by your user), and `chats/` holds your conversations. Set `PANALLEL_HOME` to use a different folder.
 
+If one of these files is ever damaged, Panallel never overwrites it. It moves the file aside as `<name>.corrupt-<time>`, tells you where it went, and starts fresh, so your keys and chats can always be recovered.
+
 ## Roadmap
 
 - [ ] Real shell terminals inside Panallel, powered by [panallel-core](https://github.com/Anfractus/panallel-core)

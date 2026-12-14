@@ -5,7 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { startMock } from './mock-server.mjs';
 
-let mock, prov, siwc, pricing, commands;
+let mock, prov, siwc, pricing, commands, store;
 
 before(async () => {
   mock = await startMock({ delayMs: 1 });
@@ -17,6 +17,7 @@ before(async () => {
   siwc = await import('../dist/auth/siwc.js');
   pricing = await import('../dist/core/pricing.js');
   commands = await import('../dist/core/commands.js');
+  store = await import('../dist/core/store.js');
 });
 after(() => mock.close());
 
@@ -211,4 +212,72 @@ test('Costs can also be shown in a local currency', () => {
   assert.equal(pricing.formatCost(0.5), '$0.500');
   assert.equal(pricing.formatCost(0.5, { code: 'EUR', rate: 0.9 }), '$0.500 (€0.45)');
   assert.equal(pricing.formatCost(0.0002, { code: 'EUR', rate: 0.92 }), '$0.0002 (€0.0002)');
+});
+
+// ---------- Data files ----------
+
+const home = () => process.env.PANALLEL_HOME;
+const backups = (name) => fs.readdirSync(home()).filter((f) => f.startsWith(`${name}.corrupt-`));
+function resetHome() {
+  for (const f of fs.readdirSync(home())) fs.rmSync(path.join(home(), f), { recursive: true, force: true });
+  store.takeStoreWarnings();
+}
+
+test('Store: a missing file starts fresh without a warning', () => {
+  resetHome();
+  const s = store.loadSettings();
+  assert.equal(s.provider, 'deepseek');
+  assert.match(s.hostId, /^urn:uuid:/);
+  assert.deepEqual(store.loadCredentials(), {});
+  assert.deepEqual(store.takeStoreWarnings(), []);
+});
+
+test('Store: a damaged settings file is set aside, not overwritten', () => {
+  resetHome();
+  const damaged = '{"provider": "chatgpt", "model":';
+  fs.writeFileSync(path.join(home(), 'settings.json'), damaged);
+  const s = store.loadSettings();
+  assert.equal(s.provider, 'deepseek');
+  const [backup] = backups('settings.json');
+  assert.ok(backup, 'backup file exists');
+  assert.equal(fs.readFileSync(path.join(home(), backup), 'utf8'), damaged);
+  assert.doesNotThrow(() => JSON.parse(fs.readFileSync(path.join(home(), 'settings.json'), 'utf8')));
+  const w = store.takeStoreWarnings();
+  assert.equal(w.length, 1);
+  assert.match(w[0], /settings\.json was damaged/);
+  assert.ok(w[0].includes(backup));
+});
+
+test('Store: damaged credentials survive saving new keys, and the warning shows no secrets', () => {
+  resetHome();
+  const damaged = '{"deepseek": {"apiKey": "sk-real-secret';
+  fs.writeFileSync(path.join(home(), 'credentials.json'), damaged);
+  assert.deepEqual(store.loadCredentials(), {});
+  store.saveCredentials({ openai: { apiKey: 'sk-new' } });
+  const [backup] = backups('credentials.json');
+  assert.equal(fs.readFileSync(path.join(home(), backup), 'utf8'), damaged);
+  assert.equal(store.loadCredentials().openai.apiKey, 'sk-new');
+  const w = store.takeStoreWarnings().join(' ');
+  assert.match(w, /credentials\.json was damaged/);
+  assert.ok(!w.includes('sk-real'));
+});
+
+test('Store: JSON that is not an object counts as damaged', () => {
+  resetHome();
+  fs.writeFileSync(path.join(home(), 'credentials.json'), 'null');
+  assert.deepEqual(store.loadCredentials(), {});
+  assert.equal(backups('credentials.json').length, 1);
+});
+
+test('Store: a damaged chat is set aside and the other chats still load', () => {
+  resetHome();
+  const chat = store.newChat();
+  chat.title = 'Kept';
+  chat.messages.push({ role: 'user', content: 'hi', createdAt: chat.createdAt });
+  store.saveChat(chat);
+  fs.writeFileSync(path.join(home(), 'chats', 'broken.json'), '{"id": "broken", "messa');
+  const chats = store.listChats();
+  assert.deepEqual(chats.map((c) => c.title), ['Kept']);
+  assert.equal(fs.readdirSync(path.join(home(), 'chats')).filter((f) => f.startsWith('broken.json.corrupt-')).length, 1);
+  assert.match(store.takeStoreWarnings().join(' '), /broken\.json was damaged/);
 });

@@ -5,7 +5,7 @@ import stringWidth from 'string-width';
 import open from 'open';
 import type { Chat, ChatMessage, Credentials, ModelInfo, ProviderId, Settings, Usage } from './core/types.js';
 import { ProviderError } from './core/types.js';
-import { deleteChat, listChats, loadCredentials, loadSettings, newChat, saveChat, saveCredentials, saveSettings, titleFrom } from './core/store.js';
+import { deleteChat, listChats, loadCredentials, loadSettings, newChat, saveChat, saveCredentials, saveSettings, takeStoreWarnings, titleFrom } from './core/store.js';
 import { COMMAND_HELP, parseCommand, type Command } from './core/commands.js';
 import { formatCost } from './core/pricing.js';
 import { APP_DISPLAY_NAME } from './core/paths.js';
@@ -86,7 +86,17 @@ export function App({ onQuit }: { onQuit: () => void }) {
     });
   }, []);
 
-  const refreshChats = useCallback(() => setChats(listChats()), []);
+  // Damaged data files are set aside by the store; tell the user where they went.
+  const showStoreWarnings = useCallback(() => {
+    const w = takeStoreWarnings();
+    if (w.length) flash(w.join(' '), 'error', 20000);
+  }, [flash]);
+  useEffect(showStoreWarnings, [showStoreWarnings]);
+
+  const refreshChats = useCallback(() => {
+    setChats(listChats());
+    showStoreWarnings();
+  }, [showStoreWarnings]);
   const streaming = streamingIndex !== undefined;
 
   // ---------- Sending messages ----------
@@ -358,7 +368,8 @@ export function App({ onQuit }: { onQuit: () => void }) {
   const inputLines = mode === 'input' ? visibleInputLines(input, innerW - 2, 5) : 1;
   const inputBoxH = inputLines + 2;
   const mainH = rows - 2; // status bar + one spare row that keeps Ink from flickering
-  const noticeH = notice ? 1 : 0;
+  const noticeLines = notice ? wrapLines(notice.text, rightW - 1).slice(0, 3).map((l) => ` ${l}`) : [];
+  const noticeH = noticeLines.length;
   const chatBoxH = Math.max(5, mainH - inputBoxH - noticeH);
   const chatInnerH = Math.max(2, chatBoxH - 3);
 
@@ -624,7 +635,7 @@ export function App({ onQuit }: { onQuit: () => void }) {
             </Box>
           </Box>
           {notice && (
-            <Text color={notice.tone === 'error' ? 'red' : notice.tone === 'ok' ? 'green' : 'yellow'}>{truncate(` ${notice.text}`, rightW)}</Text>
+            <Text color={notice.tone === 'error' ? 'red' : notice.tone === 'ok' ? 'green' : 'yellow'}>{noticeLines.join('\n')}</Text>
           )}
           <Box borderStyle="round" borderColor={mode === 'input' ? 'cyan' : 'gray'} paddingX={1} height={inputBoxH}>
             <Text color="cyan">{'› '}</Text>
