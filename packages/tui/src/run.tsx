@@ -25,7 +25,8 @@ export function run(link: ServiceLink, initial: ServiceState): void {
   const restore = () => {
     if (restored) return;
     restored = true;
-    process.stdout.write(CURSOR_SHOW + ALT_OFF);
+    // Also turn off pasted-text markers, which a terminal view may have turned on.
+    process.stdout.write('\x1b[?2004l' + CURSOR_SHOW + ALT_OFF);
   };
   process.on('exit', restore);
 

@@ -24,10 +24,12 @@ import { newChatId, type ServiceLink } from './service.js';
 import { buildChatLines } from './render/chatLines.js';
 import { wrapLines } from './render/markdown.js';
 import { TextInput, visibleInputLines } from './ui/TextInput.js';
+import { terminalName, useTerminals, type TerminalInfo } from './terminal/useTerminals.js';
 
-type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'confirm' | 'login';
+type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'confirm' | 'login' | 'terminal';
 type Tone = 'info' | 'ok' | 'error';
 type PickerItem = { kind: 'header'; label: string; hint?: string } | { kind: 'model'; model: ModelInfo };
+type SideItem = { key: string; kind: 'new-chat' | 'chat' | 'new-terminal' | 'terminal'; label: string; id?: string; term?: TerminalInfo };
 
 function truncate(s: string, w: number): string {
   if (stringWidth(s) <= w) return s;
@@ -88,6 +90,14 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       stdout.off('resize', onResize);
     };
   }, [stdout]);
+  const cols = Math.max(40, size.cols);
+  const rows = Math.max(12, size.rows);
+  const sidebarW = cols >= 90 ? 28 : 0;
+  const rightW = cols - sidebarW;
+  const mainH = rows - 2; // status bar + one spare row that keeps Ink from flickering
+  // The terminal fills the right side: a border around it and a title line.
+  const termCols = Math.max(10, rightW - 2);
+  const termRows = Math.max(3, mainH - 3);
 
   const [settings, setSettings] = useState<Settings>(initial.settings);
   // Kept in a ref too, so code running right after a change sees the new list.
@@ -106,7 +116,9 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const currentIdRef = useRef(current.id);
   const streamRef = useRef<{ chatId: string; index: number; seq: number } | null>(null);
   const [mode, setMode] = useState<Mode>('input');
-  const [sidebarIndex, setSidebarIndex] = useState(0);
+  // The selected line in the list, by key, so it stays put when the list changes.
+  const [sideKey, setSideKey] = useState('');
+  const [closing, setClosing] = useState<TerminalInfo | null>(null);
   const [input, setInput] = useState('');
   const [notice, setNotice] = useState<{ text: string; tone: Tone } | null>(null);
   const [streamingIndex, setStreamingIndex] = useState<number | undefined>();
@@ -124,6 +136,19 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => setNotice(null), ms);
   }, []);
+
+  const terms = useTerminals({
+    cols: termCols,
+    rows: termRows,
+    focused: mode === 'terminal',
+    onLeave: () => leaveTerminal(),
+    onMessage: (text, tone) => flash(text, tone, tone === 'error' ? 10000 : 6000),
+  });
+  const termView = terms.shown !== null;
+  // The terminal went away (closed elsewhere, or could not be reached): give the keys back.
+  useEffect(() => {
+    if (!termView && mode === 'terminal') setMode(sidebarW > 0 ? 'sidebar' : 'input');
+  }, [mode, sidebarW, termView]);
 
   const updateSettings = useCallback(
     (patch: SettingsPatch) => {
@@ -239,6 +264,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
 
   // ---------- Model picker ----------
   const openPicker = useCallback(async () => {
+    terms.hide();
     setMode('picker');
     setPicker({ loading: true, items: [], index: 0 });
     const items: PickerItem[] = [];
@@ -259,7 +285,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     const curIdx = items.findIndex((it) => it.kind === 'model' && it.model.provider === settings.provider && it.model.id === settings.model);
     const firstIdx = items.findIndex((it) => it.kind === 'model');
     setPicker({ loading: false, items, index: curIdx >= 0 ? curIdx : Math.max(0, firstIdx) });
-  }, [link, settings.model, settings.provider]);
+  }, [link, settings.model, settings.provider, terms.hide]);
 
   const movePicker = (dir: 1 | -1) =>
     setPicker((p) => {
@@ -328,9 +354,16 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   // ---------- Commands ----------
   // A reply being written keeps going in the background.
   const startNewChat = useCallback(() => {
+    terms.hide();
     showChat(draftChat());
     setMode('input');
-  }, [showChat]);
+  }, [showChat, terms.hide]);
+
+  const newTerminal = useCallback(() => {
+    void terms.create().then((ok) => {
+      if (ok) setMode('terminal');
+    });
+  }, [terms.create]);
 
   const runCommand = useCallback(
     (cmd: Command) => {
@@ -371,6 +404,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         case 'delete':
           if (!current.messages.length) return flash('This chat is already empty.');
           return setMode('confirm');
+        case 'terminal':
+          return newTerminal();
         case 'help':
           return setMode('help');
         case 'quit':
@@ -379,7 +414,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           return flash(cmd.message, 'error');
       }
     },
-    [current.messages.length, doLogin, doLogout, flash, onQuit, openPicker, settings.currency, settings.thinking, startNewChat, updateSettings],
+    [current.messages.length, doLogin, doLogout, flash, newTerminal, onQuit, openPicker, settings.currency, settings.thinking, startNewChat, updateSettings],
   );
 
   const onSubmit = useCallback(
@@ -419,14 +454,9 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   };
 
   // ---------- Layout ----------
-  const cols = Math.max(40, size.cols);
-  const rows = Math.max(12, size.rows);
-  const sidebarW = cols >= 90 ? 28 : 0;
-  const rightW = cols - sidebarW;
   const innerW = rightW - 4;
   const inputLines = mode === 'input' ? visibleInputLines(input, innerW - 2, 5) : 1;
   const inputBoxH = inputLines + 2;
-  const mainH = rows - 2; // status bar + one spare row that keeps Ink from flickering
   const noticeLines = notice ? wrapLines(notice.text, rightW - 1).slice(0, 3).map((l) => ` ${l}`) : [];
   const noticeH = noticeLines.length;
   const chatBoxH = Math.max(5, mainH - inputBoxH - noticeH);
@@ -441,8 +471,38 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const start = Math.max(0, lines.length - chatInnerH - effScroll);
   const visible = lines.slice(start, start + chatInnerH);
 
-  const sidebarItems = useMemo(() => [{ id: '__new', title: '+ New chat' }, ...chats.map((c) => ({ id: c.id, title: c.title }))], [chats]);
+  // Terminals first (there are few), then chats.
+  const sideItems = useMemo<SideItem[]>(() => {
+    const out: SideItem[] = [];
+    if (terms.available) {
+      out.push({ key: '__newterm', kind: 'new-terminal', label: '+ New terminal' });
+      const names = terms.list.map(terminalName);
+      terms.list.forEach((t, i) => {
+        const name = names[i]!;
+        const label = names.filter((n) => n === name).length > 1 ? `${name} #${t.id}` : name;
+        out.push({ key: `t:${t.id}`, kind: 'terminal', id: t.id, term: t, label });
+      });
+    }
+    out.push({ key: '__new', kind: 'new-chat', label: '+ New chat' });
+    for (const c of chats) out.push({ key: c.id, kind: 'chat', id: c.id, label: c.title });
+    return out;
+  }, [chats, terms.available, terms.list]);
+  const currentKey = terms.shown ? `t:${terms.shown.id}` : current.id;
+  const sidebarIndex = Math.max(0, sideItems.findIndex((it) => it.key === sideKey));
+  const selectedItem = sideItems[sidebarIndex];
+  const focusList = () => {
+    setSideKey(sideItems.some((it) => it.key === currentKey) ? currentKey : '__new');
+    setMode('sidebar');
+    terms.refresh();
+  };
+  /** ctrl+] in a terminal: back to the list, or to the chat when the list is hidden. */
+  const leaveTerminal = () => {
+    if (sidebarW > 0) return focusList();
+    terms.hide();
+    setMode('input');
+  };
   const openChat = (id: string) => {
+    terms.hide();
     if (id === current.id) return;
     link.call('chat.get', { id }).then(
       (snap) => showChat(snap.chat, snap.streaming),
@@ -452,6 +512,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
 
   // ---------- Keyboard ----------
   useInput((inp, key) => {
+    // A terminal with the keys gets them all as typed, ctrl+c included (see useTerminals).
+    if (mode === 'terminal') return;
     // Quitting leaves replies running in the service; they are saved when done.
     if (key.ctrl && inp === 'c') {
       onQuit();
@@ -465,6 +527,14 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       if (key.escape) {
         setKeyPrompt(null);
         setMode('input');
+      }
+      return;
+    }
+    if (mode === 'confirm' && closing) {
+      if (inp === 'y' || inp === 'Y') void terms.close(closing.id);
+      if (inp === 'y' || inp === 'Y' || inp === 'n' || inp === 'N' || key.escape) {
+        setClosing(null);
+        setMode('sidebar');
       }
       return;
     }
@@ -501,7 +571,9 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     }
 
     if (key.escape) {
-      if (streaming) link.call('chat.stop', { chatId: current.id }).catch(() => undefined);
+      if (termView) {
+        if (mode === 'sidebar') setMode('terminal');
+      } else if (streaming) link.call('chat.stop', { chatId: current.id }).catch(() => undefined);
       else if (mode === 'sidebar') setMode('input');
       return;
     }
@@ -510,22 +582,30 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     if (key.ctrl && inp === 't') return runCommand({ kind: 'thinking' });
     if (key.ctrl && inp === 'r') return setShowReasoning((s) => !s);
     if (key.tab && sidebarW > 0) {
-      setMode((m) => (m === 'sidebar' ? 'input' : 'sidebar'));
-      setSidebarIndex(Math.max(0, sidebarItems.findIndex((it) => it.id === current.id)));
+      if (mode === 'sidebar') setMode(termView ? 'terminal' : 'input');
+      else focusList();
       return;
     }
     if (key.pageUp) return setScroll((s) => Math.min(maxScroll, s + Math.max(1, chatInnerH - 2)));
     if (key.pageDown) return setScroll((s) => Math.max(0, s - Math.max(1, chatInnerH - 2)));
 
     if (mode === 'sidebar') {
-      if (key.upArrow) setSidebarIndex((i) => Math.max(0, i - 1));
-      else if (key.downArrow) setSidebarIndex((i) => Math.min(sidebarItems.length - 1, i + 1));
-      else if (key.return) {
-        const it = sidebarItems[sidebarIndex];
-        if (!it) return;
-        if (it.id === '__new') startNewChat();
-        else openChat(it.id);
-        setMode('input');
+      const it = selectedItem;
+      if (key.upArrow) setSideKey(sideItems[Math.max(0, sidebarIndex - 1)]?.key ?? '');
+      else if (key.downArrow) setSideKey(sideItems[Math.min(sideItems.length - 1, sidebarIndex + 1)]?.key ?? '');
+      else if (key.return && it) {
+        if (it.kind === 'new-chat') startNewChat();
+        else if (it.kind === 'chat') {
+          openChat(it.id!);
+          setMode('input');
+        } else if (it.kind === 'new-terminal') newTerminal();
+        else
+          void terms.show(it.id!).then((ok) => {
+            if (ok) setMode('terminal');
+          });
+      } else if ((inp === 'x' || key.delete) && it?.term) {
+        setClosing(it.term);
+        setMode('confirm');
       }
       return;
     }
@@ -569,7 +649,9 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       ['ctrl+n', 'new chat'],
       ['ctrl+t', 'toggle thinking mode'],
       ['ctrl+r', 'show/hide the thinking'],
-      ['tab', 'go to the chat list'],
+      ['tab', 'go to the list of chats and terminals'],
+      ['ctrl+]', 'leave a terminal'],
+      ['x', 'close the terminal selected in the list'],
       ['↑ ↓ / pgup pgdn', 'scroll messages'],
       ['esc', 'stop the reply / close'],
       ['ctrl+c', 'quit'],
@@ -639,7 +721,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         )}
       </Box>
     );
-  } else if (mode === 'confirm') {
+  } else if (mode === 'confirm' && !closing) {
     panel = (
       <Text>
         {`${chalk.bold(`Delete "${current.title}"?`)}\n\n${chalk.gray('This cannot be undone.  ')}${chalk.yellow('y')} yes · ${chalk.yellow('n')} no`}
@@ -661,30 +743,79 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   ]
     .filter(Boolean)
     .join(chalk.gray('  '));
-  const statusLeft = chalk.gray(
-    streaming ? 'esc stop · ctrl+r thinking' : mode === 'sidebar' ? '↑↓ select · enter open · tab back' : 'ctrl+p model · ctrl+n new · tab chats · /help',
-  );
+  const hints =
+    mode === 'terminal'
+      ? 'ctrl+] leave the terminal'
+      : mode === 'sidebar'
+        ? `↑↓ select · enter open${selectedItem?.term ? ' · x close' : ''} · tab back`
+        : streaming && !termView
+          ? 'esc stop · ctrl+r thinking'
+          : 'ctrl+p model · ctrl+n new · tab list · /help';
+  const toneColor = (tone: Tone) => (tone === 'error' ? chalk.red : tone === 'ok' ? chalk.green : chalk.yellow);
+  // Over a terminal, messages go in the status bar so the terminal keeps its size.
+  const statusLeft =
+    mode === 'confirm' && closing
+      ? chalk.yellow(`Close "${terminalName(closing)}"? Its program will be ended.  y yes · n no`)
+      : termView && notice
+        ? toneColor(notice.tone)(notice.text)
+        : chalk.gray(hints);
+
+  let termPane: React.ReactNode = null;
+  let termStatus = '';
+  if (terms.shown) {
+    const t = terms.shown;
+    const name = t.info ? terminalName(t.info) : `Terminal ${t.id}`;
+    const state =
+      t.state === 'connecting'
+        ? chalk.yellow('connecting…')
+        : t.state === 'lost'
+          ? chalk.red('connection lost')
+          : t.state === 'ended'
+            ? chalk.gray(t.exitCode === null || t.exitCode === undefined ? 'ended' : `ended · exit code ${t.exitCode}`)
+            : chalk.green('running');
+    termStatus = `${name} · ${termCols}×${termRows}`;
+    termPane = (
+      <Box flexDirection="column" width={rightW} height={mainH} borderStyle="round" borderColor={mode === 'terminal' ? 'cyan' : 'gray'}>
+        <Text>{spread(` ${chalk.bold(name)}`, `${state} `, termCols)}</Text>
+        <Box height={termRows} overflow="hidden">
+          <Text>{terms.lines.join('\n')}</Text>
+        </Box>
+      </Box>
+    );
+  }
 
   return (
     <Box flexDirection="column" width={cols} height={rows - 1}>
       <Box flexDirection="row" height={mainH}>
         {sidebarW > 0 && (
           <Box flexDirection="column" width={sidebarW} borderStyle="round" borderColor={mode === 'sidebar' ? 'cyan' : 'gray'} paddingX={1}>
-            <Text bold>Chats</Text>
-            <Text> </Text>
             {(() => {
-              const listH = mainH - 4;
-              const sel = mode === 'sidebar' ? sidebarIndex : sidebarItems.findIndex((it) => it.id === current.id);
-              const from = Math.max(0, Math.min(sel - listH + 1, sidebarItems.length - listH));
-              return sidebarItems.slice(Math.max(0, from), Math.max(0, from) + listH).map((it, i) => {
-                const idx = Math.max(0, from) + i;
-                const isCurrent = it.id === current.id;
-                const label = truncate(it.title, sidebarW - 7);
+              // Section titles are lines of their own; only items can be selected.
+              const lines: { key: string; text: string; item?: number }[] = [];
+              sideItems.forEach((it, i) => {
+                if (it.kind === 'new-terminal') lines.push({ key: 'h:t', text: 'Terminals' });
+                if (it.kind === 'new-chat') {
+                  if (i > 0) lines.push({ key: 'h:gap', text: ' ' });
+                  lines.push({ key: 'h:c', text: 'Chats' });
+                }
+                lines.push({ key: it.key, text: it.label, item: i });
+              });
+              const listH = mainH - 2;
+              const selKey = mode === 'sidebar' ? selectedItem?.key : currentKey;
+              const sel = Math.max(0, lines.findIndex((l) => l.key === selKey));
+              const from = Math.max(0, Math.min(sel - listH + 1, lines.length - listH));
+              return lines.slice(from, from + listH).map((l) => {
+                if (l.item === undefined) return <Text key={l.key} bold>{l.text}</Text>;
+                const it = sideItems[l.item]!;
+                const isCurrent = it.key === currentKey;
+                const ended = it.term?.status === 'exited';
+                const label = truncate(ended ? `${it.label} (ended)` : it.label, sidebarW - 7);
                 // ◌ marks chats with a reply being written in the background.
-                const text = `${isCurrent ? '●' : busyChats.has(it.id) ? '◌' : ' '} ${label}`;
-                if (mode === 'sidebar' && idx === sidebarIndex) return <Text key={it.id} inverse wrap="truncate">{text}</Text>;
+                const text = `${isCurrent ? '●' : it.kind === 'chat' && busyChats.has(it.id!) ? '◌' : ' '} ${label}`;
+                if (mode === 'sidebar' && l.item === sidebarIndex) return <Text key={l.key} inverse wrap="truncate">{text}</Text>;
+                const color = it.kind === 'new-chat' || it.kind === 'new-terminal' ? 'cyan' : isCurrent ? 'white' : 'gray';
                 return (
-                  <Text key={it.id} wrap="truncate" color={it.id === '__new' ? 'cyan' : isCurrent ? 'white' : 'gray'}>
+                  <Text key={l.key} wrap="truncate" color={color}>
                     {text}
                   </Text>
                 );
@@ -692,6 +823,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
             })()}
           </Box>
         )}
+        {termPane ?? (
         <Box flexDirection="column" width={rightW}>
           <Box flexDirection="column" height={chatBoxH} borderStyle="round" borderColor="gray" paddingX={1}>
             <Text>{header}</Text>
@@ -717,8 +849,9 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
             </Box>
           </Box>
         </Box>
+        )}
       </Box>
-      <Text>{spread(` ${statusLeft}`, `${statusRight} `, cols)}</Text>
+      <Text>{spread(` ${statusLeft}`, `${termView ? chalk.gray(termStatus) : statusRight} `, cols)}</Text>
     </Box>
   );
 }

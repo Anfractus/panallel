@@ -14,6 +14,8 @@ test('Commands are parsed', () => {
   assert.deepEqual(parseCommand('/currency off'), { kind: 'currency', value: null });
   assert.equal(parseCommand('/currency XYZ1 2').kind, 'error');
   assert.equal(parseCommand('/effort extreme').kind, 'error');
+  assert.deepEqual(parseCommand('/terminal'), { kind: 'terminal' });
+  assert.deepEqual(parseCommand('/term'), { kind: 'terminal' });
   assert.equal(parseCommand('hello'), undefined);
   assert.equal(parseCommand('/unknown').kind, 'error');
 });

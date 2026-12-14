@@ -9,6 +9,7 @@ export type Command =
   | { kind: 'system'; text: string }
   | { kind: 'currency'; value?: { code: string; rate: number } | null }
   | { kind: 'delete' }
+  | { kind: 'terminal' }
   | { kind: 'help' }
   | { kind: 'quit' }
   | { kind: 'error'; message: string };
@@ -25,6 +26,7 @@ export const COMMAND_HELP: [string, string][] = [
   ['/system <text>', 'set a system prompt (leave empty to clear)'],
   ['/currency <code> <rate>', 'also show costs in your currency, e.g. /currency EUR 0.92'],
   ['/delete', 'delete this chat'],
+  ['/terminal', 'open a new terminal'],
   ['/help', 'show this screen'],
   ['/quit', 'exit (ctrl+c)'],
 ];
@@ -85,6 +87,9 @@ export function parseCommand(raw: string): Command | undefined {
     }
     case 'delete':
       return { kind: 'delete' };
+    case 'terminal':
+    case 'term':
+      return { kind: 'terminal' };
     case 'help':
     case '?':
       return { kind: 'help' };

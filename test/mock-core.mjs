@@ -1,0 +1,123 @@
+// A stand-in for `panallel-core connect`, for tests. Each run is one connection;
+// terminals are kept in a JSON file in MOCK_CORE_STATE so connections share them.
+// The "program" in each terminal is a tiny line echoer: typing `exit` ends it.
+import fs from 'node:fs';
+import path from 'node:path';
+
+const args = process.argv.slice(2);
+if (args[0] !== 'connect') {
+  process.stderr.write('panallel-core: mock knows only `connect`\n');
+  process.exit(2);
+}
+const dir = process.env.MOCK_CORE_STATE;
+const running = path.join(dir, 'running');
+const stateFile = path.join(dir, 'terminals.json');
+if (!fs.existsSync(running)) {
+  if (args.includes('--no-start')) {
+    process.stderr.write('panallel-core: the panallel-core server is not running\n');
+    process.exit(3);
+  }
+  fs.writeFileSync(running, '');
+}
+
+const load = () => (fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : []);
+const save = (list) => fs.writeFileSync(stateFile, JSON.stringify(list));
+const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');
+const frame = (kind, payload = Buffer.alloc(0)) => {
+  const b = Buffer.alloc(5 + payload.length);
+  b[0] = kind;
+  b.writeUInt32LE(payload.length, 1);
+  payload.copy(b, 5);
+  process.stdout.write(b);
+};
+
+let buf = Buffer.alloc(0);
+let attached = null; // { id, line }
+
+function handle(req) {
+  const p = req.params ?? {};
+  const list = load();
+  const reply = (result) => send({ id: req.id, result });
+  const fail = (code, message) => send({ id: req.id, error: { code, message } });
+  switch (req.method) {
+    case 'hello':
+      return reply({ protocol: 1, version: '0.0.0-mock', pid: process.pid, features: ['attach', 'labels'] });
+    case 'terminal.list':
+      return reply({ terminals: list });
+    case 'terminal.start': {
+      const id = String(list.reduce((m, t) => Math.max(m, Number(t.id)), 0) + 1);
+      const t = { id, argv: ['mock-shell'], cwd: p.cwd, labels: p.labels ?? {}, pid: 1000 + Number(id), cols: p.cols ?? 80, rows: p.rows ?? 24, status: 'running', attached: 0, created_at: Date.now() };
+      if (p.name) t.name = p.name;
+      save([...list, t]);
+      return reply(t);
+    }
+    case 'terminal.kill': {
+      if (!list.some((t) => t.id === p.id)) return fail(-32001, `no terminal with id ${p.id}`);
+      save(list.filter((t) => t.id !== p.id));
+      return reply({});
+    }
+    case 'terminal.attach': {
+      const t = list.find((x) => x.id === p.id);
+      if (!t) return fail(-32001, `no terminal with id ${p.id}`);
+      reply(t);
+      attached = { id: t.id, line: '' };
+      if (t.status === 'exited') {
+        frame(1, Buffer.from('\x1b[2J\x1b[Hbye'));
+        frame(3, Buffer.from(JSON.stringify({ exit_code: t.exit_code ?? null })));
+        process.exit(0);
+      }
+      frame(1, Buffer.from('\x1b[2J\x1b[H\x1b[32mmock$\x1b[0m '));
+      return;
+    }
+    default:
+      return fail(-32601, 'unknown method');
+  }
+}
+
+function onFrame(kind, payload) {
+  if (kind === 2) {
+    const cols = payload.readUInt16LE(0);
+    const rows = payload.readUInt16LE(2);
+    frame(1, Buffer.from(`\r\n[size ${cols}x${rows}]\r\nmock$ `));
+  } else if (kind === 4) {
+    process.exit(0);
+  } else if (kind === 1) {
+    for (const ch of payload.toString('utf8')) {
+      if (ch !== '\r') {
+        attached.line += ch;
+        frame(1, Buffer.from(ch));
+        continue;
+      }
+      const line = attached.line;
+      attached.line = '';
+      if (line === 'exit') {
+        save(load().map((t) => (t.id === attached.id ? { ...t, status: 'exited', exit_code: 0 } : t)));
+        frame(3, Buffer.from(JSON.stringify({ exit_code: 0 })));
+        process.exit(0);
+      }
+      frame(1, Buffer.from(`\r\nyou typed: ${line}\r\nmock$ `));
+    }
+  }
+}
+
+process.stdin.on('data', (chunk) => {
+  buf = Buffer.concat([buf, chunk]);
+  for (;;) {
+    if (attached) {
+      if (buf.length < 5) return;
+      const len = buf.readUInt32LE(1);
+      if (buf.length < 5 + len) return;
+      const kind = buf[0];
+      const payload = buf.subarray(5, 5 + len);
+      buf = buf.subarray(5 + len);
+      onFrame(kind, payload);
+      continue;
+    }
+    const nl = buf.indexOf(10);
+    if (nl < 0) return;
+    const line = buf.subarray(0, nl).toString('utf8');
+    buf = buf.subarray(nl + 1);
+    if (line.trim()) handle(JSON.parse(line));
+  }
+});
+process.stdin.on('end', () => process.exit(0));

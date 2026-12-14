@@ -9,6 +9,7 @@ Panallel is built by [Anfractus](https://github.com/Anfractus).
 ## Why Panallel
 
 - **Replies keep going.** Close the window in the middle of a long answer and Panallel finishes it anyway. Open Panallel again and the full reply is waiting. You can also start a new chat while another reply is still being written.
+- **Your shell, right next to your chats.** Open a real terminal inside Panallel with `/terminal`. Programs in it keep running after you close Panallel, and are right where you left them when you come back.
 - **Every model, one window.** DeepSeek, ChatGPT and the OpenAI API side by side. Press `ctrl+p` and pick another model mid-conversation.
 - **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed.
 - **Know what you spend.** Every pay-as-you-go reply shows its token count and cost, plus a running total for the chat. DeepSeek's peak and off-peak prices are applied automatically, and you can show costs in your own currency too.
@@ -64,6 +65,16 @@ Plan usage is available on ChatGPT Plus and Pro, and counts toward your plan's u
 
 Type `/key openai`, paste a key from [platform.openai.com](https://platform.openai.com/api-keys), then pick a model.
 
+## Terminals
+
+Panallel can open real shell terminals next to your chats. Terminals are run by [panallel-core](https://github.com/Anfractus/panallel-core), a small program that keeps them alive in the background: close Panallel, even close your terminal window, and your builds, servers and agents keep running.
+
+1. Install panallel-core and make sure `panallel-core` is on your `PATH` (or set `PANALLEL_CORE` to its full path).
+2. In Panallel, type `/terminal`, or press `tab` and pick **+ New terminal**. The terminal opens in the folder you started Panallel from, running your usual shell.
+3. Everything you type goes to the terminal, `ctrl+c` included. Press `ctrl+]` to step back to the list, where `enter` opens a chat or another terminal and `x` closes the selected terminal.
+
+Every terminal panallel-core is running shows up in the list, including ones you started from its own command line. When a program ends, its last screen stays readable until you close it.
+
 ## Commands
 
 | Command | What it does |
@@ -77,6 +88,7 @@ Type `/key openai`, paste a key from [platform.openai.com](https://platform.open
 | `/system <text>` | Set a system prompt (leave empty to clear it) |
 | `/currency <code> <rate>` | Also show costs in your currency, e.g. `/currency EUR 0.92` (`/currency off` to stop) |
 | `/delete` | Delete the current chat |
+| `/terminal` | Open a new terminal |
 | `/help` | Show all commands and shortcuts |
 | `/quit` | Exit |
 
@@ -89,10 +101,12 @@ Type `/key openai`, paste a key from [platform.openai.com](https://platform.open
 | `ctrl+n` | New chat |
 | `ctrl+t` | Toggle thinking mode |
 | `ctrl+r` | Show or hide the thinking |
-| `tab` | Jump to the chat list and back |
+| `tab` | Jump to the list of chats and terminals and back |
+| `ctrl+]` | Leave a terminal and go back to the list |
+| `x` | Close the terminal selected in the list |
 | `↑ ↓`, `pgup pgdn` | Scroll through messages |
 | `esc` | Stop a streaming reply, close a panel |
-| `ctrl+c` | Quit |
+| `ctrl+c` | Quit (inside a terminal it goes to the program) |
 
 ## The background service
 
@@ -122,7 +136,7 @@ If one of these files is ever damaged, Panallel never overwrites it. It moves th
 ## Roadmap
 
 - [ ] **Panallel for desktop** on Windows, macOS and Linux, with two sides: **Chat** for conversations and **Code** for terminals and coding agents
-- [ ] Real shell terminals inside Panallel, powered by [panallel-core](https://github.com/Anfractus/panallel-core)
+- [x] Real shell terminals inside Panallel, powered by [panallel-core](https://github.com/Anfractus/panallel-core)
 - [x] Chats that keep running after you close the window
 - [ ] Coding agents that keep running after you close the window. Start a chat in your terminal and pick it up in the desktop app
 - [ ] See what your agents changed: a file tree, a file viewer and side-by-side diffs
@@ -150,7 +164,13 @@ The project is a set of packages:
 | `packages/host` | The background chat service: models, keys, sign-in and chat history |
 | `packages/tui` | The `panallel` terminal app |
 
-The tests never call the real APIs. On macOS and Linux you can also drive the full interface in a virtual terminal and save screenshots of every step:
+The tests never call the real APIs, and talk to a stand-in for panallel-core. To also test against the real one, point `PANALLEL_CORE` at it:
+
+```bash
+PANALLEL_CORE=/path/to/panallel-core npm test
+```
+
+On macOS and Linux you can also drive the full interface in a virtual terminal and save screenshots of every step:
 
 ```bash
 pip install pyte pillow
