@@ -4,6 +4,7 @@ import xterm from '@xterm/headless';
 import unicode11 from '@xterm/addon-unicode11';
 import type { IBufferCell as Cell } from '@xterm/headless';
 import stringWidth from 'string-width';
+import type { MouseEncoding, MouseMode } from './mouse.js';
 
 const ESC = '\x1b[';
 
@@ -38,22 +39,30 @@ function styleOf(cell: Cell, cursor: boolean): string {
 export class TermScreen {
   readonly term: xterm.Terminal;
   private cursorHidden = false;
+  private encoding: MouseEncoding = 'default';
   private cell: Cell | undefined;
 
-  constructor(cols: number, rows: number) {
-    this.term = new xterm.Terminal({ cols, rows, scrollback: 1000, allowProposedApi: true });
+  constructor(cols: number, rows: number, opts: { scrollback?: number } = {}) {
+    this.term = new xterm.Terminal({ cols, rows, scrollback: opts.scrollback ?? 1000, allowProposedApi: true });
     this.term.loadAddon(new unicode11.Unicode11Addon());
     this.term.unicode.activeVersion = '11';
-    // Track whether the program hid the cursor (DECTCEM); xterm handles the rest.
+    // Track what xterm keeps to itself: whether the program hid the cursor, and
+    // the form it wants mouse reports in. xterm still handles every sequence.
     const parser = this.term.parser;
-    const watch = (hidden: boolean) => (params: (number | number[])[]) => {
-      if (params.includes(25)) this.cursorHidden = hidden;
+    const watch = (on: boolean) => (params: (number | number[])[]) => {
+      for (const p of params) {
+        if (p === 25) this.cursorHidden = !on;
+        else if (p === 1005) this.encoding = on ? 'utf8' : 'default';
+        else if (p === 1006) this.encoding = on ? 'sgr' : 'default';
+        else if (p === 1015) this.encoding = on ? 'urxvt' : 'default';
+      }
       return false;
     };
-    parser.registerCsiHandler({ prefix: '?', final: 'h' }, watch(false));
-    parser.registerCsiHandler({ prefix: '?', final: 'l' }, watch(true));
+    parser.registerCsiHandler({ prefix: '?', final: 'h' }, watch(true));
+    parser.registerCsiHandler({ prefix: '?', final: 'l' }, watch(false));
     parser.registerEscHandler({ final: 'c' }, () => {
       this.cursorHidden = false;
+      this.encoding = 'default';
       return false;
     });
   }
@@ -73,6 +82,35 @@ export class TermScreen {
 
   get bracketedPaste(): boolean {
     return this.term.modes.bracketedPasteMode;
+  }
+
+  /** The mouse reports the program asked for, and their form. */
+  get mouseMode(): MouseMode {
+    return this.term.modes.mouseTrackingMode;
+  }
+
+  get mouseEncoding(): MouseEncoding {
+    return this.encoding;
+  }
+
+  /** The program uses the whole screen (the alternate screen), which has no history. */
+  get altScreen(): boolean {
+    return this.term.buffer.active.type === 'alternate';
+  }
+
+  /** Lines of history above the screen, and how far up the view is. */
+  get history(): { lines: number; up: number } {
+    const buf = this.term.buffer.active;
+    return { lines: buf.baseY, up: buf.baseY - buf.viewportY };
+  }
+
+  /** Moves the view through the history; negative goes up. */
+  scroll(lines: number): void {
+    this.term.scrollLines(lines);
+  }
+
+  scrollToTop(): void {
+    this.term.scrollToTop();
   }
 
   write(data: Uint8Array | string, done?: () => void): void {

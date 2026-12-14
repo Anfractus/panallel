@@ -2,9 +2,11 @@ import path from 'node:path';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStdin, useStdout } from 'ink';
 import { Attachment, CoreChannel, CoreError, coreMissingMessage, findCore, type TerminalInfo } from './core.js';
+import { MOUSE_OFF, encodeMouse, mouseOn, splitMouse, type MouseEvent } from './mouse.js';
 import { LEAVE_KEY, TermScreen, translateInput } from './screen.js';
 
 export type { TerminalInfo } from './core.js';
+export type { MouseEvent } from './mouse.js';
 
 /** The terminal on screen. */
 export interface ShownTerminal {
@@ -18,6 +20,31 @@ const POLL_MS = 2000;
 const RETRY_MS = 3000;
 const PASTE_ON = '\x1b[?2004h';
 const PASTE_OFF = '\x1b[?2004l';
+/** Lines of history fetched when scrolling back. */
+const HISTORY_LINES = 10000;
+/** Lines moved by one turn of the mouse wheel. */
+const WHEEL_LINES = 3;
+const SHIFT_PGUP = '\x1b[5;2~';
+/** Keys while scrolling through history; anything else goes back to the program. */
+const HISTORY_KEYS: Record<string, 'up' | 'down' | 'pgup' | 'pgdn' | 'top' | 'live'> = {
+  '\x1b[A': 'up',
+  '\x1bOA': 'up',
+  '\x1b[B': 'down',
+  '\x1bOB': 'down',
+  '\x1b[5~': 'pgup',
+  [SHIFT_PGUP]: 'pgup',
+  '\x1b[6~': 'pgdn',
+  '\x1b[6;2~': 'pgdn',
+  '\x1b[H': 'top',
+  '\x1bOH': 'top',
+  '\x1b[1~': 'top',
+  '\x1b[F': 'live',
+  '\x1bOF': 'live',
+  '\x1b[4~': 'live',
+  '\x1b': 'live',
+  q: 'live',
+};
+const KEY_TOKENS = /\x1b\[[0-9;]*[A-Za-z~]|\x1bO[A-Za-z]|\x1b|[\s\S]/g;
 
 /** A short name for a terminal: its name, else its title, else its program. */
 export function terminalName(t: TerminalInfo): string {
@@ -34,8 +61,14 @@ export interface TerminalsOptions {
   rows: number;
   /** Key presses go to the terminal. */
   focused: boolean;
+  /** Screen position of the area's top left corner, counted from 0, for the mouse. */
+  origin: { x: number; y: number };
   /** ctrl+] was pressed in the terminal. */
   onLeave: () => void;
+  /** The terminal was clicked while it did not have the keys. */
+  onFocus: () => void;
+  /** A mouse report outside the terminal. */
+  onMouseOutside: (ev: MouseEvent) => void;
   onMessage: (text: string, tone: 'info' | 'ok' | 'error') => void;
 }
 
@@ -51,6 +84,11 @@ export function useTerminals(opts: TerminalsOptions) {
   const chanRef = useRef<CoreChannel | null>(null);
   const attRef = useRef<Attachment | null>(null);
   const screenRef = useRef<TermScreen | null>(null);
+  // History shown in place of the live screen, read from panallel-core.
+  const historyRef = useRef<TermScreen | null>(null);
+  const historySeq = useRef(0);
+  const historyBusy = useRef(false);
+  const [historyUp, setHistoryUp] = useState<number | null>(null);
   const showSeq = useRef(0);
   const lastTry = useRef(0);
   const drawTimer = useRef<NodeJS.Timeout | undefined>(undefined);
@@ -122,8 +160,69 @@ export function useTerminals(opts: TerminalsOptions) {
     connect(false).catch(() => undefined);
   }, [connect, core, refreshList]);
 
+  /** Back to the live screen. */
+  const closeHistory = useCallback(() => {
+    historySeq.current++;
+    historyBusy.current = false;
+    historyRef.current?.dispose();
+    historyRef.current = null;
+    setHistoryUp(null);
+  }, []);
+
+  /** Shows the terminal's history, `up` lines above the bottom. */
+  const openHistory = useCallback(
+    async (up: number) => {
+      const s = shownRef.current;
+      const live = screenRef.current;
+      if (!s || !live || historyRef.current || historyBusy.current) return;
+      // A program using the whole screen has no history; it scrolls by itself.
+      if (live.altScreen) return;
+      historyBusy.current = true;
+      const seq = ++historySeq.current;
+      try {
+        const ch = await connect(false);
+        const r = await ch.request<{ text: string }>('terminal.read', { id: s.id, format: 'vt', lines: HISTORY_LINES });
+        if (seq !== historySeq.current || shownRef.current?.id !== s.id) return;
+        const { cols, rows } = optsRef.current;
+        const screen = new TermScreen(cols, rows, { scrollback: HISTORY_LINES + rows });
+        await new Promise<void>((done) => screen.write(r.text.replace(/\r?\n/g, '\r\n'), done));
+        if (seq !== historySeq.current) return screen.dispose();
+        if (screen.history.lines === 0) {
+          screen.dispose();
+          return optsRef.current.onMessage('There is no history above this screen yet.', 'info');
+        }
+        screen.scroll(-up);
+        historyRef.current = screen;
+        setHistoryUp(screen.history.up);
+      } catch (err) {
+        if (seq === historySeq.current) optsRef.current.onMessage((err as Error).message, 'error');
+      } finally {
+        if (seq === historySeq.current) historyBusy.current = false;
+      }
+    },
+    [connect],
+  );
+
+  /** Scrolls through the history; going past the bottom returns to the live screen. */
+  const scrollHistory = useCallback(
+    (lines: number | 'top') => {
+      const h = historyRef.current;
+      if (!h) {
+        if (lines === 'top') return void openHistory(HISTORY_LINES);
+        if (lines < 0) void openHistory(-lines);
+        return;
+      }
+      if (lines === 'top') h.scrollToTop();
+      else h.scroll(lines);
+      if (h.history.up <= 0) return closeHistory();
+      setHistoryUp(h.history.up);
+    },
+    [closeHistory, openHistory],
+  );
+
   /** Takes the terminal off the screen and stops following it. */
   const hide = useCallback(() => {
+    closeHistory();
     showSeq.current++;
     const att = attRef.current;
     attRef.current = null;
@@ -131,7 +230,7 @@ export function useTerminals(opts: TerminalsOptions) {
     screenRef.current?.dispose();
     screenRef.current = null;
     if (shownRef.current) setShownBoth(null);
-  }, [setShownBoth]);
+  }, [closeHistory, setShownBoth]);
 
   /** Puts a terminal on screen and follows its output. */
   const show = useCallback(
@@ -258,34 +357,116 @@ export function useTerminals(opts: TerminalsOptions) {
   useEffect(() => {
     const screen = screenRef.current;
     if (!screen || (screen.cols === opts.cols && screen.rows === opts.rows)) return;
+    closeHistory();
     screen.resize(opts.cols, opts.rows);
     scheduleDraw();
     clearTimeout(resizeTimer.current);
     resizeTimer.current = setTimeout(() => attRef.current?.resize(opts.cols, opts.rows), 80);
-  }, [opts.cols, opts.rows, scheduleDraw, shown?.id]);
+  }, [closeHistory, opts.cols, opts.rows, scheduleDraw, shown?.id]);
 
-  // While the terminal has the keys, pass them on as they were typed.
-  useEffect(() => {
-    if (!opts.focused) return;
-    const onData = (chunk: string | Buffer) => {
-      let s = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-      const leave = s.indexOf(LEAVE_KEY);
-      if (leave >= 0) s = s.slice(0, leave);
+  /** Key presses while the terminal has the keys. */
+  const onKeys = useCallback(
+    (chunk: string) => {
+      const leave = chunk.indexOf(LEAVE_KEY);
+      let s = leave >= 0 ? chunk.slice(0, leave) : chunk;
+      const live = screenRef.current;
+      if (historyRef.current) {
+        // Keys move through the history until one that is not for scrolling.
+        const page = Math.max(1, optsRef.current.rows - 1);
+        let rest = '';
+        for (const m of s.matchAll(KEY_TOKENS)) {
+          const action = HISTORY_KEYS[m[0]];
+          if (!action) {
+            closeHistory();
+            rest = s.slice(m.index);
+            break;
+          }
+          if (action === 'live') {
+            closeHistory();
+            break;
+          }
+          scrollHistory(action === 'up' ? -1 : action === 'down' ? 1 : action === 'pgup' ? -page : action === 'pgdn' ? page : 'top');
+          if (!historyRef.current) break;
+        }
+        s = rest;
+      } else if (live && !live.altScreen && s.includes(SHIFT_PGUP)) {
+        s = s.split(SHIFT_PGUP).join('');
+        void openHistory(Math.max(1, optsRef.current.rows - 1));
+      }
       const att = attRef.current;
-      const screen = screenRef.current;
-      if (s && att?.open && screen && shownRef.current?.state === 'running') {
-        att.write(translateInput(s, { appCursorKeys: screen.appCursorKeys, bracketedPaste: screen.bracketedPaste }));
+      if (s && att?.open && live && shownRef.current?.state === 'running') {
+        att.write(translateInput(s, { appCursorKeys: live.appCursorKeys, bracketedPaste: live.bracketedPaste }));
       }
       if (leave >= 0) optsRef.current.onLeave();
+    },
+    [closeHistory, openHistory, scrollHistory],
+  );
+
+  /** Mouse reports: to the program when it wants them, otherwise the wheel scrolls history. */
+  const onMouse = useCallback(
+    (ev: MouseEvent) => {
+      const o = optsRef.current;
+      const x = ev.x - o.origin.x;
+      const y = ev.y - o.origin.y;
+      if (x < 0 || y < 0 || x >= o.cols || y >= o.rows) return o.onMouseOutside(ev);
+      const live = screenRef.current;
+      const att = attRef.current;
+      const running = Boolean(live && att?.open && shownRef.current?.state === 'running');
+      const toProgram = () => {
+        const bytes = running && live ? encodeMouse(ev, x + 1, y + 1, live.mouseMode, live.mouseEncoding) : null;
+        if (bytes) att!.write(bytes);
+      };
+      if (ev.wheel) {
+        if (historyRef.current) return scrollHistory(ev.wheel === 'up' ? -WHEEL_LINES : WHEEL_LINES);
+        if (running && live && live.mouseMode !== 'none') return toProgram();
+        // Like other terminals: over a full-screen program the wheel sends cursor keys.
+        if (running && live?.altScreen) {
+          const key = ev.wheel === 'up' ? 'A' : 'B';
+          return att!.write((live.appCursorKeys ? `\x1bO${key}` : `\x1b[${key}`).repeat(WHEEL_LINES));
+        }
+        if (ev.wheel === 'up') void openHistory(WHEEL_LINES);
+        return;
+      }
+      if (!ev.release && !ev.motion && !o.focused) o.onFocus();
+      if (!historyRef.current && live && live.mouseMode !== 'none') toProgram();
+    },
+    [openHistory, scrollHistory],
+  );
+
+  // While a terminal is on screen, the mouse is reported to the app, and key
+  // presses go to the terminal as typed when it has the keys.
+  const termShown = shown !== null;
+  useEffect(() => {
+    if (!termShown) return;
+    const onData = (chunk: string | Buffer) => {
+      const { keys, events } = splitMouse(typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
+      for (const ev of events) onMouse(ev);
+      if (keys && optsRef.current.focused) onKeys(keys);
     };
     stdin.on('data', onData);
-    // Ask the terminal to mark pasted text, so it reaches programs that want to know.
-    stdout.write(PASTE_ON);
     return () => {
       stdin.off('data', onData);
+    };
+  }, [onKeys, onMouse, stdin, termShown]);
+
+  // Turn on every mouse move only when the program asks for it.
+  const anyMotion = screenRef.current?.mouseMode === 'any';
+  useEffect(() => {
+    if (!termShown) return;
+    stdout.write(mouseOn(anyMotion));
+    return () => {
+      stdout.write(MOUSE_OFF);
+    };
+  }, [anyMotion, stdout, termShown]);
+
+  // Ask the terminal to mark pasted text, so it reaches programs that want to know.
+  useEffect(() => {
+    if (!opts.focused) return;
+    stdout.write(PASTE_ON);
+    return () => {
       stdout.write(PASTE_OFF);
     };
-  }, [opts.focused, stdin, stdout]);
+  }, [opts.focused, stdout]);
 
   // Leave nothing running when the app closes.
   useEffect(
@@ -295,15 +476,30 @@ export function useTerminals(opts: TerminalsOptions) {
       attRef.current?.detach();
       chanRef.current?.close();
       screenRef.current?.dispose();
+      historyRef.current?.dispose();
     },
     [],
   );
 
   const lines = useMemo(
-    () => screenRef.current?.render(opts.focused) ?? [],
+    () => (historyRef.current ? historyRef.current.render(false) : (screenRef.current?.render(opts.focused) ?? [])),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [frame, opts.focused, opts.cols, opts.rows, shown],
+    [frame, historyUp, opts.focused, opts.cols, opts.rows, shown],
   );
 
-  return { available: Boolean(core), list, shown, lines, refresh, show, hide, create, close };
+  return {
+    available: Boolean(core),
+    list,
+    shown,
+    lines,
+    /** Lines the history view is scrolled up, or null on the live screen. */
+    historyUp,
+    scrollHistory,
+    closeHistory,
+    refresh,
+    show,
+    hide,
+    create,
+    close,
+  };
 }

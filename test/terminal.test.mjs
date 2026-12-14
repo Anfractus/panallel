@@ -16,6 +16,7 @@ import {
   resizePayload,
 } from '../packages/tui/dist/terminal/core.js';
 import { TermScreen, translateInput } from '../packages/tui/dist/terminal/screen.js';
+import { MOUSE_OFF, encodeMouse, isMouseInput, mouseOn, splitMouse } from '../packages/tui/dist/terminal/mouse.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MOCK = { file: process.execPath, args: [path.join(here, 'mock-core.mjs')] };
@@ -77,6 +78,86 @@ test('The screen is drawn with styles, wide characters and the cursor', async ()
     screen.render(false).map((l) => stringWidth(l)),
     [10, 10],
   );
+  screen.dispose();
+});
+
+test('Mouse reports are read apart from key presses', () => {
+  const { keys, events } = splitMouse('a\x1b[<0;10;5M\x1b[<0;10;5mb\x1b[<65;3;4M\x1b[<36;12;6M\x1b[A');
+  assert.equal(keys, 'ab\x1b[A');
+  assert.equal(events.length, 4);
+  assert.deepEqual(
+    events.map((e) => [e.button, e.wheel, e.release, e.motion, e.shift, e.x, e.y]),
+    [
+      [0, null, false, false, false, 9, 4],
+      [0, null, true, false, false, 9, 4],
+      [3, 'down', false, false, false, 2, 3],
+      [0, null, false, true, true, 11, 5],
+    ],
+  );
+  assert.ok(isMouseInput('[<0;10;5M'));
+  assert.ok(!isMouseInput('[A'));
+});
+
+test('The app turns mouse reports on and off in its own terminal', async () => {
+  const outer = new TermScreen(20, 3);
+  const write = (s) => new Promise((r) => outer.write(s, r));
+  await write(mouseOn(false));
+  assert.equal(outer.mouseMode, 'drag');
+  assert.equal(outer.mouseEncoding, 'sgr');
+  await write(mouseOn(true));
+  assert.equal(outer.mouseMode, 'any');
+  await write(mouseOn(false));
+  assert.equal(outer.mouseMode, 'drag');
+  await write(MOUSE_OFF);
+  assert.equal(outer.mouseMode, 'none');
+  outer.dispose();
+});
+
+test('Mouse reports reach a program only in the form it asked for', () => {
+  const [press, release, wheel, drag] = splitMouse('\x1b[<0;10;5M\x1b[<0;10;5m\x1b[<64;3;4M\x1b[<32;12;6M').events;
+  const [move] = splitMouse('\x1b[<35;12;6M').events;
+  const show = (b) => (b ? b.toString('latin1') : null);
+  assert.equal(show(encodeMouse(press, 2, 3, 'none', 'sgr')), null);
+  assert.equal(show(encodeMouse(press, 2, 3, 'vt200', 'sgr')), '\x1b[<0;2;3M');
+  assert.equal(show(encodeMouse(release, 2, 3, 'vt200', 'sgr')), '\x1b[<0;2;3m');
+  assert.equal(show(encodeMouse(wheel, 2, 3, 'vt200', 'sgr')), '\x1b[<64;2;3M');
+  // Moves: only with a button held in drag mode, and all of them in any mode.
+  assert.equal(show(encodeMouse(drag, 2, 3, 'vt200', 'sgr')), null);
+  assert.equal(show(encodeMouse(drag, 2, 3, 'drag', 'sgr')), '\x1b[<32;2;3M');
+  assert.equal(show(encodeMouse(move, 2, 3, 'drag', 'sgr')), null);
+  assert.equal(show(encodeMouse(move, 2, 3, 'any', 'sgr')), '\x1b[<35;2;3M');
+  // X10: presses only. The original form: one byte each, release as button 3.
+  assert.equal(show(encodeMouse(release, 2, 3, 'x10', 'default')), null);
+  assert.deepEqual([...encodeMouse(press, 2, 3, 'vt200', 'default')], [0x1b, 0x5b, 0x4d, 32, 34, 35]);
+  assert.deepEqual([...encodeMouse(release, 200, 3, 'vt200', 'default')], [0x1b, 0x5b, 0x4d, 35, 232, 35]);
+  assert.equal(encodeMouse(press, 300, 3, 'vt200', 'default'), null);
+  assert.equal(show(encodeMouse(press, 2, 3, 'vt200', 'urxvt')), '\x1b[32;2;3M');
+});
+
+test('The screen knows what the program asked for, and scrolls through history', async () => {
+  const screen = new TermScreen(20, 3);
+  const write = (s) => new Promise((r) => screen.write(s, r));
+  assert.equal(screen.mouseMode, 'none');
+  await write('\x1b[?1002h\x1b[?1006h');
+  assert.equal(screen.mouseMode, 'drag');
+  assert.equal(screen.mouseEncoding, 'sgr');
+  await write('\x1b[?1006l\x1b[?1000l');
+  assert.equal(screen.mouseEncoding, 'default');
+  await write('\x1b[?1049h');
+  assert.ok(screen.altScreen);
+  await write('\x1b[?1049l');
+  assert.ok(!screen.altScreen);
+
+  await write(Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join('\r\n'));
+  assert.deepEqual(screen.history, { lines: 7, up: 0 });
+  screen.scroll(-2);
+  assert.deepEqual(screen.history, { lines: 7, up: 2 });
+  assert.deepEqual(
+    screen.render(false).map((l) => strip(l).trim()),
+    ['line 6', 'line 7', 'line 8'],
+  );
+  screen.scrollToTop();
+  assert.equal(strip(screen.render(false)[0]).trim(), 'line 1');
   screen.dispose();
 });
 
@@ -151,6 +232,9 @@ test('The real panallel-core runs a program in a terminal', { skip: real ? false
     await new Promise((r) => setTimeout(r, 500));
     att.write('ping\r');
     await until(() => text().includes('got:ping'), 'the echo from the program', 20000);
+    // History comes as text with its colors, for scrolling back.
+    const read = await ch.request('terminal.read', { id: t.id, format: 'vt', lines: 100 });
+    assert.ok(strip(read.text).includes('got:ping'));
     att.detach();
     await ch.kill(t.id);
     screen.dispose();

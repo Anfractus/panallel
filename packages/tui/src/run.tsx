@@ -3,6 +3,7 @@ import { render } from 'ink';
 import type { ServiceState } from '@panallel/protocol';
 import { App } from './app.js';
 import type { ServiceLink } from './service.js';
+import { MOUSE_OFF } from './terminal/mouse.js';
 
 const ALT_ON = '\x1b[?1049h\x1b[H';
 const ALT_OFF = '\x1b[?1049l';
@@ -25,8 +26,8 @@ export function run(link: ServiceLink, initial: ServiceState): void {
   const restore = () => {
     if (restored) return;
     restored = true;
-    // Also turn off pasted-text markers, which a terminal view may have turned on.
-    process.stdout.write('\x1b[?2004l' + CURSOR_SHOW + ALT_OFF);
+    // Also turn off pasted-text markers and mouse reports, which a terminal view may have turned on.
+    process.stdout.write(MOUSE_OFF + '\x1b[?2004l' + CURSOR_SHOW + ALT_OFF);
   };
   process.on('exit', restore);
 

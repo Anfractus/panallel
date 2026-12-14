@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Text, useInput } from 'ink';
+import { isMouseInput } from '../terminal/mouse.js';
 import chalk from 'chalk';
 import { wrapLines } from '../render/markdown.js';
 
@@ -29,6 +30,8 @@ export function TextInput({ value, onChange, onSubmit, focus, width, maxLines = 
   useInput(
     (input, key) => {
       if (key.ctrl && GLOBAL_CTRL.has(input)) return;
+      // A mouse report that arrived as the mouse was being turned off is not text.
+      if (isMouseInput(input)) return;
       if (key.tab || key.escape || key.upArrow || key.downArrow || key.pageUp || key.pageDown) return;
 
       if (key.return) {

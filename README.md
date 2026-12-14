@@ -73,6 +73,10 @@ Panallel can open real shell terminals next to your chats. Terminals are run by 
 2. In Panallel, type `/terminal`, or press `tab` and pick **+ New terminal**. The terminal opens in the folder you started Panallel from, running your usual shell.
 3. Everything you type goes to the terminal, `ctrl+c` included. Press `ctrl+]` to step back to the list, where `enter` opens a chat or another terminal and `x` closes the selected terminal.
 
+Scroll back with the mouse wheel or `shift+pgup` to see the terminal's whole history, including everything printed while Panallel was closed. Move with `↑ ↓ pgup pgdn`, press `esc` to return, or just keep typing: you are taken back and the key goes to the program.
+
+The mouse works the way you expect: click a terminal to type into it, click a chat or terminal in the list to open it, and programs that use the mouse, such as editors and system monitors, get your clicks and scrolls. While a terminal is on screen, hold `shift` as you drag to select text.
+
 Every terminal panallel-core is running shows up in the list, including ones you started from its own command line. When a program ends, its last screen stays readable until you close it.
 
 ## Commands
@@ -104,6 +108,7 @@ Every terminal panallel-core is running shows up in the list, including ones you
 | `tab` | Jump to the list of chats and terminals and back |
 | `ctrl+]` | Leave a terminal and go back to the list |
 | `x` | Close the terminal selected in the list |
+| `shift+pgup`, mouse wheel | Scroll back through a terminal's history |
 | `↑ ↓`, `pgup pgdn` | Scroll through messages |
 | `esc` | Stop a streaming reply, close a panel |
 | `ctrl+c` | Quit (inside a terminal it goes to the program) |

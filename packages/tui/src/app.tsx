@@ -24,7 +24,8 @@ import { newChatId, type ServiceLink } from './service.js';
 import { buildChatLines } from './render/chatLines.js';
 import { wrapLines } from './render/markdown.js';
 import { TextInput, visibleInputLines } from './ui/TextInput.js';
-import { terminalName, useTerminals, type TerminalInfo } from './terminal/useTerminals.js';
+import { terminalName, useTerminals, type MouseEvent, type TerminalInfo } from './terminal/useTerminals.js';
+import { isMouseInput } from './terminal/mouse.js';
 
 type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'confirm' | 'login' | 'terminal';
 type Tone = 'info' | 'ok' | 'error';
@@ -140,8 +141,14 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const terms = useTerminals({
     cols: termCols,
     rows: termRows,
+    // Inside the terminal's border, under its title line.
+    origin: { x: sidebarW + 1, y: 2 },
     focused: mode === 'terminal',
     onLeave: () => leaveTerminal(),
+    onFocus: () => {
+      if (mode === 'sidebar' || mode === 'terminal') setMode('terminal');
+    },
+    onMouseOutside: (ev) => onMouseOutside(ev),
     onMessage: (text, tone) => flash(text, tone, tone === 'error' ? 10000 : 6000),
   });
   const termView = terms.shown !== null;
@@ -490,6 +497,19 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const currentKey = terms.shown ? `t:${terms.shown.id}` : current.id;
   const sidebarIndex = Math.max(0, sideItems.findIndex((it) => it.key === sideKey));
   const selectedItem = sideItems[sidebarIndex];
+  // The list's lines: section titles are lines of their own; only items can be selected.
+  const sideLines: { key: string; text: string; item?: number }[] = [];
+  sideItems.forEach((it, i) => {
+    if (it.kind === 'new-terminal') sideLines.push({ key: 'h:t', text: 'Terminals' });
+    if (it.kind === 'new-chat') {
+      if (i > 0) sideLines.push({ key: 'h:gap', text: ' ' });
+      sideLines.push({ key: 'h:c', text: 'Chats' });
+    }
+    sideLines.push({ key: it.key, text: it.label, item: i });
+  });
+  const sideListH = mainH - 2;
+  const sideSel = Math.max(0, sideLines.findIndex((l) => l.key === (mode === 'sidebar' ? selectedItem?.key : currentKey)));
+  const sideFrom = Math.max(0, Math.min(sideSel - sideListH + 1, sideLines.length - sideListH));
   const focusList = () => {
     setSideKey(sideItems.some((it) => it.key === currentKey) ? currentKey : '__new');
     setMode('sidebar');
@@ -500,6 +520,32 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     if (sidebarW > 0) return focusList();
     terms.hide();
     setMode('input');
+  };
+  /** Opens what a list item stands for, as enter or a click does. */
+  const activateItem = (it: SideItem) => {
+    if (it.kind === 'new-chat') startNewChat();
+    else if (it.kind === 'chat') {
+      openChat(it.id!);
+      setMode('input');
+    } else if (it.kind === 'new-terminal') newTerminal();
+    else
+      void terms.show(it.id!).then((ok) => {
+        if (ok) setMode('terminal');
+      });
+  };
+  /** Clicks around a terminal: the list opens what was clicked, the terminal's frame gives it the keys. */
+  const onMouseOutside = (ev: MouseEvent) => {
+    if (ev.button !== 0 || ev.motion || ev.wheel) return;
+    if (mode !== 'sidebar' && mode !== 'terminal') return;
+    if (ev.x < sidebarW) {
+      // Open on release, so the rest of the click is not left for the next screen.
+      if (!ev.release || ev.y < 1 || ev.y > sideListH) return;
+      const line = sideLines[sideFrom + ev.y - 1];
+      const it = line?.item === undefined ? undefined : sideItems[line.item];
+      if (!it) return;
+      setSideKey(it.key);
+      activateItem(it);
+    } else if (!ev.release && ev.y < mainH && terms.shown) setMode('terminal');
   };
   const openChat = (id: string) => {
     terms.hide();
@@ -514,6 +560,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   useInput((inp, key) => {
     // A terminal with the keys gets them all as typed, ctrl+c included (see useTerminals).
     if (mode === 'terminal') return;
+    // Mouse reports are handled with the terminal; they are not key presses.
+    if (isMouseInput(inp)) return;
     // Quitting leaves replies running in the service; they are saved when done.
     if (key.ctrl && inp === 'c') {
       onQuit();
@@ -586,6 +634,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       else focusList();
       return;
     }
+    if (termView && (key.pageUp || key.pageDown)) return terms.scrollHistory(key.pageUp ? -(termRows - 1) : termRows - 1);
     if (key.pageUp) return setScroll((s) => Math.min(maxScroll, s + Math.max(1, chatInnerH - 2)));
     if (key.pageDown) return setScroll((s) => Math.max(0, s - Math.max(1, chatInnerH - 2)));
 
@@ -593,17 +642,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       const it = selectedItem;
       if (key.upArrow) setSideKey(sideItems[Math.max(0, sidebarIndex - 1)]?.key ?? '');
       else if (key.downArrow) setSideKey(sideItems[Math.min(sideItems.length - 1, sidebarIndex + 1)]?.key ?? '');
-      else if (key.return && it) {
-        if (it.kind === 'new-chat') startNewChat();
-        else if (it.kind === 'chat') {
-          openChat(it.id!);
-          setMode('input');
-        } else if (it.kind === 'new-terminal') newTerminal();
-        else
-          void terms.show(it.id!).then((ok) => {
-            if (ok) setMode('terminal');
-          });
-      } else if ((inp === 'x' || key.delete) && it?.term) {
+      else if (key.return && it) activateItem(it);
+      else if ((inp === 'x' || key.delete) && it?.term) {
         setClosing(it.term);
         setMode('confirm');
       }
@@ -652,6 +692,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       ['tab', 'go to the list of chats and terminals'],
       ['ctrl+]', 'leave a terminal'],
       ['x', 'close the terminal selected in the list'],
+      ['shift+pgup / wheel', 'scroll back through a terminal\'s history'],
       ['↑ ↓ / pgup pgdn', 'scroll messages'],
       ['esc', 'stop the reply / close'],
       ['ctrl+c', 'quit'],
@@ -745,9 +786,11 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     .join(chalk.gray('  '));
   const hints =
     mode === 'terminal'
-      ? 'ctrl+] leave the terminal'
+      ? terms.historyUp !== null
+        ? '↑↓ pgup pgdn scroll · esc back to live · ctrl+] leave'
+        : 'ctrl+] leave the terminal · shift+pgup or wheel: history'
       : mode === 'sidebar'
-        ? `↑↓ select · enter open${selectedItem?.term ? ' · x close' : ''} · tab back`
+        ? `↑↓ select · enter open${selectedItem?.term ? ' · x close' : ''}${termView ? ' · pgup history' : ''} · tab back`
         : streaming && !termView
           ? 'esc stop · ctrl+r thinking'
           : 'ctrl+p model · ctrl+n new · tab list · /help';
@@ -766,7 +809,9 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     const t = terms.shown;
     const name = t.info ? terminalName(t.info) : `Terminal ${t.id}`;
     const state =
-      t.state === 'connecting'
+      terms.historyUp !== null
+        ? chalk.yellow(`history · ${terms.historyUp} ${terms.historyUp === 1 ? 'line' : 'lines'} up`)
+        : t.state === 'connecting'
         ? chalk.yellow('connecting…')
         : t.state === 'lost'
           ? chalk.red('connection lost')
@@ -789,38 +834,22 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       <Box flexDirection="row" height={mainH}>
         {sidebarW > 0 && (
           <Box flexDirection="column" width={sidebarW} borderStyle="round" borderColor={mode === 'sidebar' ? 'cyan' : 'gray'} paddingX={1}>
-            {(() => {
-              // Section titles are lines of their own; only items can be selected.
-              const lines: { key: string; text: string; item?: number }[] = [];
-              sideItems.forEach((it, i) => {
-                if (it.kind === 'new-terminal') lines.push({ key: 'h:t', text: 'Terminals' });
-                if (it.kind === 'new-chat') {
-                  if (i > 0) lines.push({ key: 'h:gap', text: ' ' });
-                  lines.push({ key: 'h:c', text: 'Chats' });
-                }
-                lines.push({ key: it.key, text: it.label, item: i });
-              });
-              const listH = mainH - 2;
-              const selKey = mode === 'sidebar' ? selectedItem?.key : currentKey;
-              const sel = Math.max(0, lines.findIndex((l) => l.key === selKey));
-              const from = Math.max(0, Math.min(sel - listH + 1, lines.length - listH));
-              return lines.slice(from, from + listH).map((l) => {
-                if (l.item === undefined) return <Text key={l.key} bold>{l.text}</Text>;
-                const it = sideItems[l.item]!;
-                const isCurrent = it.key === currentKey;
-                const ended = it.term?.status === 'exited';
-                const label = truncate(ended ? `${it.label} (ended)` : it.label, sidebarW - 7);
-                // ◌ marks chats with a reply being written in the background.
-                const text = `${isCurrent ? '●' : it.kind === 'chat' && busyChats.has(it.id!) ? '◌' : ' '} ${label}`;
-                if (mode === 'sidebar' && l.item === sidebarIndex) return <Text key={l.key} inverse wrap="truncate">{text}</Text>;
-                const color = it.kind === 'new-chat' || it.kind === 'new-terminal' ? 'cyan' : isCurrent ? 'white' : 'gray';
-                return (
-                  <Text key={l.key} wrap="truncate" color={color}>
-                    {text}
-                  </Text>
-                );
-              });
-            })()}
+            {sideLines.slice(sideFrom, sideFrom + sideListH).map((l) => {
+              if (l.item === undefined) return <Text key={l.key} bold>{l.text}</Text>;
+              const it = sideItems[l.item]!;
+              const isCurrent = it.key === currentKey;
+              const ended = it.term?.status === 'exited';
+              const label = truncate(ended ? `${it.label} (ended)` : it.label, sidebarW - 7);
+              // ◌ marks chats with a reply being written in the background.
+              const text = `${isCurrent ? '●' : it.kind === 'chat' && busyChats.has(it.id!) ? '◌' : ' '} ${label}`;
+              if (mode === 'sidebar' && l.item === sidebarIndex) return <Text key={l.key} inverse wrap="truncate">{text}</Text>;
+              const color = it.kind === 'new-chat' || it.kind === 'new-terminal' ? 'cyan' : isCurrent ? 'white' : 'gray';
+              return (
+                <Text key={l.key} wrap="truncate" color={color}>
+                  {text}
+                </Text>
+              );
+            })}
           </Box>
         )}
         {termPane ?? (
