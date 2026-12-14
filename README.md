@@ -181,3 +181,15 @@ On macOS and Linux you can also drive the full interface in a virtual terminal a
 pip install pyte pillow
 python3 test/tui_check.py /tmp/panallel-screens
 ```
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+
+## License
+
+Copyright 2026 Anfractus.
+
+Panallel is open source under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). The `packages/protocol` package, which apps use to talk to the Panallel service, is under the more permissive [Apache License 2.0](packages/protocol/LICENSE), so you can build your own apps and integrations on it.
+
+"Panallel" and "Anfractus" are trademarks of Anfractus; see the [trademark policy](TRADEMARKS.md).

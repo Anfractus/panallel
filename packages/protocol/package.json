@@ -2,6 +2,7 @@
   "name": "@panallel/protocol",
   "version": "0.1.0",
   "description": "Types and messages shared by the Panallel chat service and its apps",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "exports": {

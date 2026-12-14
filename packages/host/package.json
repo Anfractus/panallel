@@ -2,6 +2,7 @@
   "name": "@panallel/host",
   "version": "0.1.0",
   "description": "The Panallel chat service: models, keys, sign-in and chat history",
+  "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
   "exports": {
