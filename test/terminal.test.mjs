@@ -10,6 +10,7 @@ import stringWidth from 'string-width';
 import {
   Attachment,
   CoreChannel,
+  EventStream,
   encodeFrame,
   findCore,
   parseFrames,
@@ -17,6 +18,7 @@ import {
 } from '../packages/tui/dist/terminal/core.js';
 import { TermScreen, translateInput } from '../packages/tui/dist/terminal/screen.js';
 import { MOUSE_OFF, encodeMouse, isMouseInput, mouseOn, splitMouse } from '../packages/tui/dist/terminal/mouse.js';
+import { activityOf, cleanText, describeActivity, needsAttention } from '../packages/tui/dist/terminal/activity.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MOCK = { file: process.execPath, args: [path.join(here, 'mock-core.mjs')] };
@@ -216,6 +218,50 @@ test('Terminals are listed, started, shown, typed into, resized and closed', asy
   ch.close();
 });
 
+test('What programs report is summed up for the list and the header', () => {
+  const t = (records) => ({ id: '1', argv: [], labels: {}, cols: 80, rows: 24, status: 'running', attached: 0, created_at: 0, program_status: records });
+  assert.equal(activityOf(t(undefined)), undefined);
+  // The record that needs the user most wins; of equals, the main record.
+  const main = { state: 'working', progress: 40, since: 1 };
+  const child = { id: 'deploy', state: 'blocked', kind: 'permission', msg: 'Ship it?', since: 2 };
+  assert.equal(activityOf(t([main, child])), child);
+  assert.equal(activityOf(t([main, { id: 'a', state: 'working', since: 3 }])), main);
+  assert.equal(describeActivity(main), 'working 40%');
+  assert.equal(describeActivity(child), 'waiting for approval: Ship it?');
+  assert.equal(describeActivity(child, false), 'waiting for approval');
+  assert.equal(describeActivity({ state: 'error', msg: 'rsync failed', since: 0 }), 'failed: rsync failed');
+  assert.equal(describeActivity({ state: 'blocked', since: 0 }), 'waiting for you');
+  // Text that hides itself or turns around is shown as it really is.
+  assert.equal(cleanText('pay \u202eredro\u202c now\u200b'), 'pay redro now');
+  assert.equal(cleanText(' two\n lines '), 'two lines');
+  assert.ok(needsAttention('done') && needsAttention('blocked') && needsAttention('error'));
+  assert.ok(!needsAttention('working') && !needsAttention('idle'));
+});
+
+test('Events about terminals arrive as they happen', async () => {
+  process.env.MOCK_CORE_STATE = tempDir('panallel-mock-core-');
+  const ch = await CoreChannel.open(MOCK, { start: true });
+  const events = [];
+  const stream = await EventStream.open(MOCK, (e) => events.push(e));
+  const t = await ch.start({ cols: 40, rows: 10 });
+  await until(() => events.some((e) => e.event === 'terminal.started' && e.terminal.id === t.id), 'the started event');
+
+  const att = await Attachment.open(MOCK, t.id, { cols: 40, rows: 10 }, { onData() {}, onExit() {} });
+  att.write('status done All tests passed\r');
+  await until(
+    () => events.some((e) => e.event === 'terminal.changed' && e.terminal.program_status?.[0]?.state === 'done'),
+    'the status',
+  );
+  const changed = events.find((e) => e.event === 'terminal.changed' && e.terminal.program_status);
+  assert.equal(changed.terminal.program_status[0].msg, 'All tests passed');
+  att.close();
+
+  await ch.kill(t.id);
+  await until(() => events.some((e) => e.event === 'terminal.removed' && e.id === t.id), 'the removed event');
+  stream.close();
+  ch.close();
+});
+
 const real = process.env.PANALLEL_CORE ? findCore() : undefined;
 test('The real panallel-core runs a program in a terminal', { skip: real ? false : 'set PANALLEL_CORE to run it' }, async () => {
   const home = tempDir('panallel-core-home-');
@@ -238,6 +284,24 @@ test('The real panallel-core runs a program in a terminal', { skip: real ? false
     att.detach();
     await ch.kill(t.id);
     screen.dispose();
+
+    // A program reports what it is doing; the app hears it as an event.
+    const events = [];
+    const stream = await EventStream.open(real, (e) => events.push(e));
+    const msg = Buffer.from('Tests passed ✓').toString('base64');
+    const report = `process.stdout.write('\\x1b]7501;state=done:app=test:msg=${msg}\\x1b\\\\'); setTimeout(() => {}, 60000)`;
+    const s = await ch.start({ argv: [process.execPath, '-e', report], cols: 60, rows: 10, cwd: os.homedir() });
+    await until(
+      () => events.some((e) => e.event === 'terminal.changed' && e.terminal.id === s.id && e.terminal.program_status?.[0]?.state === 'done'),
+      'the status event',
+      20000,
+    );
+    const done = events.find((e) => e.event === 'terminal.changed' && e.terminal.program_status).terminal.program_status[0];
+    assert.equal(done.msg, 'Tests passed ✓');
+    assert.equal(done.app, 'test');
+    await ch.kill(s.id);
+    await until(() => events.some((e) => e.event === 'terminal.removed' && e.id === s.id), 'the removed event');
+    stream.close();
   } finally {
     await ch.request('server.stop', { all: true }).catch(() => undefined);
     ch.close();

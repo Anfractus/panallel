@@ -1,11 +1,12 @@
 import path from 'node:path';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStdin, useStdout } from 'ink';
-import { Attachment, CoreChannel, CoreError, coreMissingMessage, findCore, type TerminalInfo } from './core.js';
+import { activityOf, needsAttention } from './activity.js';
+import { Attachment, CoreChannel, CoreError, EventStream, coreMissingMessage, findCore, type CoreEvent, type ProgramStatus, type TerminalInfo } from './core.js';
 import { MOUSE_OFF, encodeMouse, mouseOn, splitMouse, type MouseEvent } from './mouse.js';
 import { LEAVE_KEY, TermScreen, translateInput } from './screen.js';
 
-export type { TerminalInfo } from './core.js';
+export type { ProgramStatus, TerminalInfo } from './core.js';
 export type { MouseEvent } from './mouse.js';
 
 /** The terminal on screen. */
@@ -17,6 +18,8 @@ export interface ShownTerminal {
 }
 
 const POLL_MS = 2000;
+/** With events coming in, the list is still read again this often, to be safe. */
+const EVENTS_POLL_MS = 15000;
 const RETRY_MS = 3000;
 const PASTE_ON = '\x1b[?2004h';
 const PASTE_OFF = '\x1b[?2004l';
@@ -70,6 +73,8 @@ export interface TerminalsOptions {
   /** A mouse report outside the terminal. */
   onMouseOutside: (ev: MouseEvent) => void;
   onMessage: (text: string, tone: 'info' | 'ok' | 'error') => void;
+  /** A program in a terminal just finished, failed or started waiting for the user. */
+  onActivity?: (terminal: TerminalInfo, status: ProgramStatus) => void;
 }
 
 export function useTerminals(opts: TerminalsOptions) {
@@ -78,6 +83,14 @@ export function useTerminals(opts: TerminalsOptions) {
   const { stdout } = useStdout();
   const [list, setListState] = useState<TerminalInfo[]>([]);
   const listKey = useRef('');
+  const listRef = useRef<TerminalInfo[]>([]);
+  // Per terminal, the newest status already seen, so each one is told once.
+  const noted = useRef(new Map<string, number>());
+  const eventsRef = useRef<EventStream | null>(null);
+  const eventsBusy = useRef(false);
+  /** This panallel-core does not send events. */
+  const noEvents = useRef(false);
+  const lastRead = useRef(0);
   const [shown, setShown] = useState<ShownTerminal | null>(null);
   const shownRef = useRef<ShownTerminal | null>(null);
   const [frame, setFrame] = useState(0);
@@ -100,6 +113,18 @@ export function useTerminals(opts: TerminalsOptions) {
     const key = JSON.stringify(next);
     if (key === listKey.current) return;
     listKey.current = key;
+    listRef.current = next;
+    // Tell about states that started since the last look. A terminal seen for
+    // the first time is only noted: what it did before is old news.
+    const seen = noted.current;
+    const now = new Map<string, number>();
+    for (const t of next) {
+      const a = activityOf(t);
+      const before = seen.get(t.id);
+      now.set(t.id, Math.max(before ?? 0, a?.since ?? 0));
+      if (a && before !== undefined && a.since > before && needsAttention(a.state)) optsRef.current.onActivity?.(t, a);
+    }
+    noted.current = now;
     setListState(next);
   }, []);
 
@@ -120,6 +145,7 @@ export function useTerminals(opts: TerminalsOptions) {
 
   const refreshList = useCallback(
     async (ch: CoreChannel) => {
+      lastRead.current = Date.now();
       try {
         setList(await ch.list());
       } catch {
@@ -128,6 +154,43 @@ export function useTerminals(opts: TerminalsOptions) {
     },
     [setList],
   );
+
+  /** Applies an event to the list. */
+  const onEvent = useCallback(
+    (e: CoreEvent) => {
+      if (e.event === 'resync') {
+        if (chanRef.current?.open) void refreshList(chanRef.current);
+        return;
+      }
+      const cur = listRef.current;
+      if (e.event === 'terminal.removed') return setList(cur.filter((t) => t.id !== e.id));
+      const t = e.terminal;
+      if (cur.some((x) => x.id === t.id)) return setList(cur.map((x) => (x.id === t.id ? t : x)));
+      // Only a start adds a terminal; a change can come late, for one already removed.
+      if (e.event === 'terminal.started') setList([...cur, t].sort((a, b) => Number(a.id) - Number(b.id)));
+    },
+    [refreshList, setList],
+  );
+
+  /** Hears about changes as they happen; older versions of panallel-core are read in turns instead. */
+  const openEvents = useCallback(async () => {
+    if (!core || eventsRef.current?.open || eventsBusy.current || noEvents.current) return;
+    eventsBusy.current = true;
+    try {
+      const stream = await EventStream.open(core, onEvent);
+      eventsRef.current = stream;
+      stream.onClose(() => {
+        if (eventsRef.current === stream) eventsRef.current = null;
+      });
+      // Changes made while subscribing are in the list read after it.
+      if (chanRef.current?.open) await refreshList(chanRef.current);
+    } catch (err) {
+      // The list is read in turns instead.
+      if ((err as CoreError).code === -32601) noEvents.current = true;
+    } finally {
+      eventsBusy.current = false;
+    }
+  }, [core, onEvent, refreshList]);
 
   /** Connects for requests; `start` also starts the server when it is not running. */
   const connect = useCallback(
@@ -144,12 +207,15 @@ export function useTerminals(opts: TerminalsOptions) {
       ch.onClose(() => {
         if (chanRef.current !== ch) return;
         chanRef.current = null;
+        eventsRef.current?.close();
+        eventsRef.current = null;
         setList([]);
       });
       await refreshList(ch);
+      void openEvents();
       return ch;
     },
-    [core, refreshList, setList],
+    [core, openEvents, refreshList, setList],
   );
 
   /** Looks for terminals again, without starting the server. */
@@ -338,10 +404,13 @@ export function useTerminals(opts: TerminalsOptions) {
   // Keep the list fresh: terminals can be started and ended elsewhere.
   useEffect(() => {
     const timer = setInterval(() => {
-      if (chanRef.current?.open) void refreshList(chanRef.current);
+      const ch = chanRef.current;
+      if (!ch?.open) return;
+      if (!eventsRef.current?.open) void openEvents();
+      if (!eventsRef.current?.open || Date.now() - lastRead.current >= EVENTS_POLL_MS) void refreshList(ch);
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [refreshList]);
+  }, [openEvents, refreshList]);
 
   // A terminal on screen that is no longer listed was closed elsewhere.
   useEffect(() => {
@@ -474,6 +543,7 @@ export function useTerminals(opts: TerminalsOptions) {
       clearTimeout(drawTimer.current);
       clearTimeout(resizeTimer.current);
       attRef.current?.detach();
+      eventsRef.current?.close();
       chanRef.current?.close();
       screenRef.current?.dispose();
       historyRef.current?.dispose();

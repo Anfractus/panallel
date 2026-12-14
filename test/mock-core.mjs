@@ -1,6 +1,8 @@
 // A stand-in for `panallel-core connect`, for tests. Each run is one connection;
 // terminals are kept in a JSON file in MOCK_CORE_STATE so connections share them.
-// The "program" in each terminal is a tiny line echoer: typing `exit` ends it.
+// The "program" in each terminal is a tiny line echoer: typing `exit` ends it,
+// and `status <state> <message>` reports a status, as programs do with OSC 7501.
+// A subscribed connection watches the file and sends events for what changed.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -41,7 +43,26 @@ function handle(req) {
   const fail = (code, message) => send({ id: req.id, error: { code, message } });
   switch (req.method) {
     case 'hello':
-      return reply({ protocol: 1, version: '0.0.0-mock', pid: process.pid, features: ['attach', 'labels'] });
+      return reply({ protocol: 1, version: '0.0.0-mock', pid: process.pid, features: ['attach', 'labels', 'status', 'events'] });
+    case 'events.subscribe': {
+      reply({});
+      let before = new Map(list.map((t) => [t.id, JSON.stringify(t)]));
+      setInterval(() => {
+        const now = load();
+        const after = new Map(now.map((t) => [t.id, JSON.stringify(t)]));
+        for (const t of now) {
+          const old = before.get(t.id);
+          if (old === undefined) send({ method: 'event', params: { event: 'terminal.started', terminal: t } });
+          else if (old !== after.get(t.id)) {
+            const exited = JSON.parse(old).status !== 'exited' && t.status === 'exited';
+            send({ method: 'event', params: { event: exited ? 'terminal.exited' : 'terminal.changed', terminal: t } });
+          }
+        }
+        for (const id of before.keys()) if (!after.has(id)) send({ method: 'event', params: { event: 'terminal.removed', id } });
+        before = after;
+      }, 30);
+      return;
+    }
     case 'terminal.list':
       return reply({ terminals: list });
     case 'terminal.start': {
@@ -90,6 +111,13 @@ function onFrame(kind, payload) {
       }
       const line = attached.line;
       attached.line = '';
+      const status = /^status (\w+) ?(.*)$/.exec(line);
+      if (status) {
+        const record = { state: status[1], since: Date.now(), ...(status[2] ? { msg: status[2] } : {}) };
+        save(load().map((t) => (t.id === attached.id ? { ...t, program_status: [record] } : t)));
+        frame(1, Buffer.from('\r\nreported\r\nmock$ '));
+        continue;
+      }
       if (line === 'exit') {
         save(load().map((t) => (t.id === attached.id ? { ...t, status: 'exited', exit_code: 0 } : t)));
         frame(3, Buffer.from(JSON.stringify({ exit_code: 0 })));

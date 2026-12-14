@@ -23,7 +23,33 @@ export interface TerminalInfo {
   title?: string;
   attached: number;
   created_at: number;
+  /** What the programs in the terminal reported about themselves, parents first. */
+  program_status?: ProgramStatus[];
 }
+
+export type ProgramState = 'idle' | 'working' | 'done' | 'blocked' | 'error';
+
+/** One record a program reported about itself. Its text is untrusted. */
+export interface ProgramStatus {
+  /** Absent for the program's main record. */
+  id?: string;
+  state: ProgramState;
+  /** With `blocked`: what the program needs from the user. */
+  kind?: 'permission' | 'question' | 'auth';
+  /** With `working` or `blocked`: percent done. */
+  progress?: number;
+  app?: string;
+  title?: string;
+  msg?: string;
+  /** When the record took its current state, in milliseconds since the Unix epoch. */
+  since: number;
+}
+
+/** What panallel-core tells a subscribed connection. */
+export type CoreEvent =
+  | { event: 'terminal.started' | 'terminal.changed' | 'terminal.exited'; terminal: TerminalInfo }
+  | { event: 'terminal.removed'; id: string }
+  | { event: 'resync' };
 
 export interface StartParams {
   argv?: string[];
@@ -126,6 +152,8 @@ class Connection {
   private stderr = '';
   private closeFns = new Set<() => void>();
   private framesFn: ((kind: number, payload: Buffer) => void) | undefined;
+  /** Receives event notifications. */
+  protected eventFn: ((params: unknown) => void) | undefined;
   /** The request whose reply is the last JSON message; frames follow it. */
   private framesId: number | undefined;
   private inFrames = false;
@@ -222,7 +250,8 @@ class Connection {
     }
   }
 
-  private onMessage(msg: { id?: number; result?: unknown; error?: { code: number; message: string } }): void {
+  private onMessage(msg: { id?: number; method?: string; params?: unknown; result?: unknown; error?: { code: number; message: string } }): void {
+    if (msg.method === 'event') return this.eventFn?.(msg.params);
     if (typeof msg.id !== 'number') return;
     const p = this.pending.get(msg.id);
     if (!p) return;
@@ -277,6 +306,26 @@ export class CoreChannel extends Connection {
 
   kill(id: string): Promise<void> {
     return this.request('terminal.kill', { id });
+  }
+}
+
+/** A connection that hears about terminals as they start, change, end and go away. */
+export class EventStream extends Connection {
+  /** Subscribes, without starting the server. Fails on a panallel-core too old to send events. */
+  static async open(cmd: CoreCommand, onEvent: (event: CoreEvent) => void): Promise<EventStream> {
+    const stream = new EventStream(cmd, false);
+    try {
+      await stream.hello();
+      stream.eventFn = (params) => {
+        const e = params as CoreEvent | undefined;
+        if (e && typeof e.event === 'string') onEvent(e);
+      };
+      await stream.request('events.subscribe');
+    } catch (err) {
+      stream.close();
+      throw err;
+    }
+    return stream;
   }
 }
 

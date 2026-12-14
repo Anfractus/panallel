@@ -26,6 +26,7 @@ import { wrapLines } from './render/markdown.js';
 import { TextInput, visibleInputLines } from './ui/TextInput.js';
 import { terminalName, useTerminals, type MouseEvent, type TerminalInfo } from './terminal/useTerminals.js';
 import { isMouseInput } from './terminal/mouse.js';
+import { ACTIVITY_MARK, activityOf, cleanText, describeActivity } from './terminal/activity.js';
 
 type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'confirm' | 'login' | 'terminal';
 type Tone = 'info' | 'ok' | 'error';
@@ -122,6 +123,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const [closing, setClosing] = useState<TerminalInfo | null>(null);
   const [input, setInput] = useState('');
   const [notice, setNotice] = useState<{ text: string; tone: Tone } | null>(null);
+  const lastBell = useRef(0);
   const [streamingIndex, setStreamingIndex] = useState<number | undefined>();
   const [scroll, setScroll] = useState(0);
   const [showReasoning, setShowReasoning] = useState(false);
@@ -150,6 +152,18 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     },
     onMouseOutside: (ev) => onMouseOutside(ev),
     onMessage: (text, tone) => flash(text, tone, tone === 'error' ? 10000 : 6000),
+    onActivity: (t, s) => {
+      // Nothing to tell about the terminal being looked at.
+      if (mode === 'terminal' && terms.shown?.id === t.id) return;
+      const msg = s.msg ? cleanText(s.msg) : '';
+      const what = `${s.state === 'error' ? '' : 'is '}${describeActivity(s, false)}`;
+      flash(`"${terminalName(t)}" ${what}${msg ? `: ${msg}` : ''}`, s.state === 'done' ? 'ok' : s.state === 'error' ? 'error' : 'info', s.state === 'blocked' ? 15000 : 8000);
+      // A bell, at most every few seconds.
+      if (Date.now() - lastBell.current > 3000) {
+        lastBell.current = Date.now();
+        process.stdout.write('\x07');
+      }
+    },
   });
   const termView = terms.shown !== null;
   // The terminal went away (closed elsewhere, or could not be reached): give the keys back.
@@ -807,7 +821,11 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   let termStatus = '';
   if (terms.shown) {
     const t = terms.shown;
-    const name = t.info ? terminalName(t.info) : `Terminal ${t.id}`;
+    const info = terms.list.find((x) => x.id === t.id) ?? t.info;
+    const name = info ? terminalName(info) : `Terminal ${t.id}`;
+    const act = info ? activityOf(info) : undefined;
+    const actColor = !act ? chalk.green : act.state === 'blocked' ? chalk.yellow : act.state === 'error' ? chalk.red : act.state === 'done' ? chalk.green : act.state === 'working' ? chalk.cyan : chalk.gray;
+    const running = actColor(act ? truncate(describeActivity(act), Math.max(12, termCols - stringWidth(name) - 6)) : 'running');
     const state =
       terms.historyUp !== null
         ? chalk.yellow(`history · ${terms.historyUp} ${terms.historyUp === 1 ? 'line' : 'lines'} up`)
@@ -817,7 +835,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           ? chalk.red('connection lost')
           : t.state === 'ended'
             ? chalk.gray(t.exitCode === null || t.exitCode === undefined ? 'ended' : `ended · exit code ${t.exitCode}`)
-            : chalk.green('running');
+            : running;
     termStatus = `${name} · ${termCols}×${termRows}`;
     termPane = (
       <Box flexDirection="column" width={rightW} height={mainH} borderStyle="round" borderColor={mode === 'terminal' ? 'cyan' : 'gray'}>
@@ -840,10 +858,24 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
               const isCurrent = it.key === currentKey;
               const ended = it.term?.status === 'exited';
               const label = truncate(ended ? `${it.label} (ended)` : it.label, sidebarW - 7);
-              // ◌ marks chats with a reply being written in the background.
-              const text = `${isCurrent ? '●' : it.kind === 'chat' && busyChats.has(it.id!) ? '◌' : ' '} ${label}`;
+              // What the terminal's programs report: ◌ working, ! waiting for you, ✓ done, ✗ failed.
+              const act = it.term ? activityOf(it.term) : undefined;
+              // ◌ also marks chats with a reply being written in the background.
+              const mark = isCurrent ? '●' : it.kind === 'chat' && busyChats.has(it.id!) ? '◌' : act ? ACTIVITY_MARK[act.state] : ' ';
+              const text = `${mark} ${label}`;
               if (mode === 'sidebar' && l.item === sidebarIndex) return <Text key={l.key} inverse wrap="truncate">{text}</Text>;
-              const color = it.kind === 'new-chat' || it.kind === 'new-terminal' ? 'cyan' : isCurrent ? 'white' : 'gray';
+              const color =
+                it.kind === 'new-chat' || it.kind === 'new-terminal'
+                  ? 'cyan'
+                  : act?.state === 'blocked'
+                    ? 'yellow'
+                    : act?.state === 'error'
+                      ? 'red'
+                      : act?.state === 'done'
+                        ? 'green'
+                        : isCurrent
+                          ? 'white'
+                          : 'gray';
               return (
                 <Text key={l.key} wrap="truncate" color={color}>
                   {text}

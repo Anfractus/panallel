@@ -79,6 +79,8 @@ The mouse works the way you expect: click a terminal to type into it, click a ch
 
 Every terminal panallel-core is running shows up in the list, including ones you started from its own command line. When a program ends, its last screen stays readable until you close it.
 
+**Know when an agent needs you.** Programs and coding agents that report their status (with the OSC 7501 escape sequence) show it right in Panallel: `◌` while they work, `✓` when they are done, `!` when they wait for your approval or answer, and `✗` when they fail. The terminal's title bar shows what they are doing, such as `working 40%: Building the app`. When a terminal in the background finishes, fails or starts waiting for you, Panallel tells you in the status bar and rings the bell, so you can get on with something else while your agents work.
+
 ## Commands
 
 | Command | What it does |
@@ -146,7 +148,8 @@ If one of these files is ever damaged, Panallel never overwrites it. It moves th
 - [ ] Coding agents that keep running after you close the window. Start a chat in your terminal and pick it up in the desktop app
 - [ ] See what your agents changed: a file tree, a file viewer and side-by-side diffs
 - [ ] Remote machines: run your agents on your own server over SSH, even while your laptop is off
-- [ ] Notifications the moment an agent finishes or needs you
+- [x] See at a glance when an agent is working, done or waiting for you
+- [ ] Desktop notifications the moment an agent finishes or needs you
 - [ ] Claude (with an API key)
 - [ ] Local models: Ollama, llama.cpp, LM Studio
 - [ ] Gemini
