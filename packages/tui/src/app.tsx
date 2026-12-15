@@ -26,7 +26,7 @@ import { wrapLines } from './render/markdown.js';
 import { TextInput, visibleInputLines } from './ui/TextInput.js';
 import { terminalName, useTerminals, type MouseEvent, type TerminalInfo } from './terminal/useTerminals.js';
 import { isMouseInput } from './terminal/mouse.js';
-import { ACTIVITY_MARK, activityOf, cleanText, describeActivity } from './terminal/activity.js';
+import { ACTIVITY_MARK, WAITING_MARK, activityOf, cleanText, commandText, describeActivity } from './terminal/activity.js';
 
 type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'confirm' | 'login' | 'terminal';
 type Tone = 'info' | 'ok' | 'error';
@@ -48,6 +48,27 @@ function spread(left: string, right: string, width: number): string {
   const gap = width - stringWidth(left) - stringWidth(right);
   if (gap < 1) return truncate(left, Math.max(4, width - stringWidth(right) - 1)) + ' ' + right;
   return left + ' '.repeat(gap) + right;
+}
+
+/** What a terminal that came back after a restart shows until it runs again. */
+function waitingLines(info: TerminalInfo | undefined, width: number, focused: boolean): string[] {
+  const r = info?.resume;
+  const w = Math.max(10, width - 6);
+  const indent = (prefix: string, color: (s: string) => string) => (l: string) => `${prefix}${color(l)}`;
+  const intro = r?.reported ? 'Before the restart, the program in this terminal asked to be started again with:' : 'Before the restart, this terminal ran:';
+  const key = focused ? chalk.cyan : chalk.gray;
+  const text = focused ? (s: string) => s : chalk.gray;
+  return [
+    '',
+    ...wrapLines(intro, w).map(indent('  ', (s) => s)),
+    '',
+    ...wrapLines(commandText(r?.argv ?? info?.argv ?? []), w).map(indent('    ', chalk.bold)),
+    ...(r?.cwd ? wrapLines(`in ${cleanText(r.cwd)}`, w).map(indent('    ', chalk.gray)) : []),
+    '',
+    `  ${key('enter ')}  ${text('run it again')}`,
+    `  ${key('s     ')}  ${text('open a shell here instead')}`,
+    `  ${key('ctrl+]')}  ${text('leave it waiting')}`,
+  ];
 }
 
 /** A chat that exists only here until its first message is sent. */
@@ -800,7 +821,9 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     .join(chalk.gray('  '));
   const hints =
     mode === 'terminal'
-      ? terms.historyUp !== null
+      ? terms.shown?.state === 'waiting'
+        ? 'enter run it again · s open a shell instead · ctrl+] leave'
+        : terms.historyUp !== null
         ? '↑↓ pgup pgdn scroll · esc back to live · ctrl+] leave'
         : 'ctrl+] leave the terminal · shift+pgup or wheel: history'
       : mode === 'sidebar'
@@ -812,7 +835,9 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   // Over a terminal, messages go in the status bar so the terminal keeps its size.
   const statusLeft =
     mode === 'confirm' && closing
-      ? chalk.yellow(`Close "${terminalName(closing)}"? Its program will be ended.  y yes · n no`)
+      ? chalk.yellow(
+          `Close "${terminalName(closing)}"?${closing.waiting ? ' It will not run again.' : closing.status === 'running' ? ' Its program will be ended.' : ''}  y yes · n no`,
+        )
       : termView && notice
         ? toneColor(notice.tone)(notice.text)
         : chalk.gray(hints);
@@ -829,6 +854,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     const state =
       terms.historyUp !== null
         ? chalk.yellow(`history · ${terms.historyUp} ${terms.historyUp === 1 ? 'line' : 'lines'} up`)
+        : t.state === 'waiting'
+          ? chalk.cyan('waiting to run again')
         : t.state === 'connecting'
         ? chalk.yellow('connecting…')
         : t.state === 'lost'
@@ -841,7 +868,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       <Box flexDirection="column" width={rightW} height={mainH} borderStyle="round" borderColor={mode === 'terminal' ? 'cyan' : 'gray'}>
         <Text>{spread(` ${chalk.bold(name)}`, `${state} `, termCols)}</Text>
         <Box height={termRows} overflow="hidden">
-          <Text>{terms.lines.join('\n')}</Text>
+          <Text>{t.state === 'waiting' ? waitingLines(info, termCols, mode === 'terminal').join('\n') : terms.lines.join('\n')}</Text>
         </Box>
       </Box>
     );
@@ -856,16 +883,18 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
               if (l.item === undefined) return <Text key={l.key} bold>{l.text}</Text>;
               const it = sideItems[l.item]!;
               const isCurrent = it.key === currentKey;
-              const ended = it.term?.status === 'exited';
+              const waiting = it.term?.waiting === true;
+              const ended = it.term?.status === 'exited' && !waiting;
               const label = truncate(ended ? `${it.label} (ended)` : it.label, sidebarW - 7);
               // What the terminal's programs report: ◌ working, ! waiting for you, ✓ done, ✗ failed.
               const act = it.term ? activityOf(it.term) : undefined;
               // ◌ also marks chats with a reply being written in the background.
-              const mark = isCurrent ? '●' : it.kind === 'chat' && busyChats.has(it.id!) ? '◌' : act ? ACTIVITY_MARK[act.state] : ' ';
+              // ↻ marks a terminal that came back after a restart and waits to run again.
+              const mark = isCurrent ? '●' : it.kind === 'chat' && busyChats.has(it.id!) ? '◌' : waiting ? WAITING_MARK : act ? ACTIVITY_MARK[act.state] : ' ';
               const text = `${mark} ${label}`;
               if (mode === 'sidebar' && l.item === sidebarIndex) return <Text key={l.key} inverse wrap="truncate">{text}</Text>;
               const color =
-                it.kind === 'new-chat' || it.kind === 'new-terminal'
+                it.kind === 'new-chat' || it.kind === 'new-terminal' || waiting
                   ? 'cyan'
                   : act?.state === 'blocked'
                     ? 'yellow'

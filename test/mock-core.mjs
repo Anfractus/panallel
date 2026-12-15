@@ -3,6 +3,8 @@
 // The "program" in each terminal is a tiny line echoer: typing `exit` ends it,
 // and `status <state> <message>` reports a status, as programs do with OSC 7501.
 // A subscribed connection watches the file and sends events for what changed.
+// Tests write terminals with `waiting: true` into the file to stand for ones
+// that came back after a restart; `terminal.resume` runs them again.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -43,7 +45,7 @@ function handle(req) {
   const fail = (code, message) => send({ id: req.id, error: { code, message } });
   switch (req.method) {
     case 'hello':
-      return reply({ protocol: 1, version: '0.0.0-mock', pid: process.pid, features: ['attach', 'labels', 'status', 'events'] });
+      return reply({ protocol: 1, version: '0.0.0-mock', pid: process.pid, features: ['attach', 'labels', 'status', 'events', 'resume'] });
     case 'events.subscribe': {
       reply({});
       let before = new Map(list.map((t) => [t.id, JSON.stringify(t)]));
@@ -76,6 +78,17 @@ function handle(req) {
       if (!list.some((t) => t.id === p.id)) return fail(-32001, `no terminal with id ${p.id}`);
       save(list.filter((t) => t.id !== p.id));
       return reply({});
+    }
+    case 'terminal.resume': {
+      const t = list.find((x) => x.id === p.id);
+      if (!t) return fail(-32001, `no terminal with id ${p.id}`);
+      if (!t.waiting) return fail(-32004, `terminal ${p.id} is not waiting to run again`);
+      const { waiting, exit_code, resume, ...rest } = t;
+      const next = { ...rest, status: 'running', pid: 2000 + Number(t.id), argv: p.shell ? ['mock-shell'] : resume.argv };
+      // A program keeps what it asked for; a shell or the terminal's own program has nothing to keep.
+      if (!p.shell && resume.reported) next.resume = resume;
+      save(list.map((x) => (x.id === t.id ? next : x)));
+      return reply(next);
     }
     case 'terminal.attach': {
       const t = list.find((x) => x.id === p.id);

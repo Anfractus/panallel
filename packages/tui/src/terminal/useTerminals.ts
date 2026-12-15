@@ -2,18 +2,19 @@ import path from 'node:path';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStdin, useStdout } from 'ink';
 import { activityOf, needsAttention } from './activity.js';
-import { Attachment, CoreChannel, CoreError, EventStream, coreMissingMessage, findCore, type CoreEvent, type ProgramStatus, type TerminalInfo } from './core.js';
+import { Attachment, CoreChannel, CoreError, CoreErrorCode, EventStream, coreMissingMessage, findCore, type CoreEvent, type ProgramStatus, type TerminalInfo } from './core.js';
 import { MOUSE_OFF, encodeMouse, mouseOn, splitMouse, type MouseEvent } from './mouse.js';
 import { LEAVE_KEY, TermScreen, translateInput } from './screen.js';
 
-export type { ProgramStatus, TerminalInfo } from './core.js';
+export type { ProgramStatus, ResumeInfo, TerminalInfo } from './core.js';
 export type { MouseEvent } from './mouse.js';
 
 /** The terminal on screen. */
 export interface ShownTerminal {
   id: string;
   info?: TerminalInfo;
-  state: 'connecting' | 'running' | 'ended' | 'lost';
+  /** `waiting`: it came back after a restart and runs nothing until it is resumed. */
+  state: 'connecting' | 'running' | 'ended' | 'lost' | 'waiting';
   exitCode?: number | null;
 }
 
@@ -86,6 +87,9 @@ export function useTerminals(opts: TerminalsOptions) {
   const listRef = useRef<TerminalInfo[]>([]);
   // Per terminal, the newest status already seen, so each one is told once.
   const noted = useRef(new Map<string, number>());
+  // Terminals already told about as waiting to run again.
+  const waitingNoted = useRef(new Set<string>());
+  const resuming = useRef(false);
   const eventsRef = useRef<EventStream | null>(null);
   const eventsBusy = useRef(false);
   /** This panallel-core does not send events. */
@@ -125,6 +129,13 @@ export function useTerminals(opts: TerminalsOptions) {
       if (a && before !== undefined && a.since > before && needsAttention(a.state)) optsRef.current.onActivity?.(t, a);
     }
     noted.current = now;
+    const waiting = next.filter((t) => t.waiting).map((t) => t.id);
+    const fresh = waiting.filter((id) => !waitingNoted.current.has(id)).length;
+    waitingNoted.current = new Set(waiting);
+    if (fresh > 0) {
+      const what = fresh === 1 ? 'A terminal came back after the restart; open it to run it again.' : `${fresh} terminals came back after the restart; open one to run it again.`;
+      optsRef.current.onMessage(what, 'info');
+    }
     setListState(next);
   }, []);
 
@@ -306,13 +317,19 @@ export function useTerminals(opts: TerminalsOptions) {
         return false;
       }
       const cur = shownRef.current;
-      if (cur?.id === id && (attRef.current?.open || cur.state === 'connecting')) return true;
+      const info = listRef.current.find((t) => t.id === id);
+      if (cur?.id === id && (attRef.current?.open || cur.state === 'connecting' || (cur.state === 'waiting' && info?.waiting))) return true;
       hide();
+      // Nothing runs in it yet: there is no screen to follow until it is resumed.
+      if (info?.waiting) {
+        setShownBoth({ id, info, state: 'waiting' });
+        return true;
+      }
       const seq = showSeq.current;
       const { cols, rows } = optsRef.current;
       const screen = new TermScreen(cols, rows);
       screenRef.current = screen;
-      setShownBoth({ id, info: list.find((t) => t.id === id), state: 'connecting' });
+      setShownBoth({ id, info, state: 'connecting' });
       try {
         const att = await Attachment.open(core, id, { cols, rows }, {
           onData: (data) => {
@@ -359,7 +376,7 @@ export function useTerminals(opts: TerminalsOptions) {
         return false;
       }
     },
-    [core, hide, list, scheduleDraw, setShownBoth],
+    [core, hide, scheduleDraw, setShownBoth],
   );
 
   /** Starts a new terminal in the folder the app was started from and shows it. */
@@ -379,6 +396,30 @@ export function useTerminals(opts: TerminalsOptions) {
       return false;
     }
   }, [connect, core, refreshList, show]);
+
+  /** Runs a terminal that came back after a restart: its program again, or a shell in its folder. */
+  const resume = useCallback(
+    async (id: string, shell: boolean) => {
+      if (resuming.current) return;
+      resuming.current = true;
+      try {
+        const ch = await connect(false);
+        try {
+          await ch.resume(id, shell);
+        } catch (err) {
+          // Already resumed from somewhere else: show it running.
+          if ((err as CoreError).code !== CoreErrorCode.notWaiting) throw err;
+        }
+        await refreshList(ch);
+        if (shownRef.current?.id === id) await show(id);
+      } catch (err) {
+        optsRef.current.onMessage((err as Error).message, 'error');
+      } finally {
+        resuming.current = false;
+      }
+    },
+    [connect, refreshList, show],
+  );
 
   /** Ends a terminal's program and removes it. */
   const close = useCallback(
@@ -422,6 +463,16 @@ export function useTerminals(opts: TerminalsOptions) {
     }
   }, [hide, list]);
 
+  // A terminal on screen that started or stopped waiting elsewhere is shown again as it is now.
+  useEffect(() => {
+    const s = shownRef.current;
+    if (!s || s.state === 'connecting') return;
+    const t = list.find((x) => x.id === s.id);
+    if (!t) return;
+    const stale = s.state === 'waiting' ? !t.waiting : t.waiting && (s.state === 'ended' || s.state === 'lost');
+    if (stale) void show(s.id);
+  }, [list, show]);
+
   // Follow the size of the area: the screen at once, the program a moment later.
   useEffect(() => {
     const screen = screenRef.current;
@@ -438,6 +489,14 @@ export function useTerminals(opts: TerminalsOptions) {
     (chunk: string) => {
       const leave = chunk.indexOf(LEAVE_KEY);
       let s = leave >= 0 ? chunk.slice(0, leave) : chunk;
+      const shownNow = shownRef.current;
+      if (shownNow?.state === 'waiting') {
+        // Only a key on its own starts something, never one inside pasted text.
+        if (s === '\r' || s === '\n') void resume(shownNow.id, false);
+        else if (s === 's' || s === 'S') void resume(shownNow.id, true);
+        if (leave >= 0) optsRef.current.onLeave();
+        return;
+      }
       const live = screenRef.current;
       if (historyRef.current) {
         // Keys move through the history until one that is not for scrolling.
@@ -468,7 +527,7 @@ export function useTerminals(opts: TerminalsOptions) {
       }
       if (leave >= 0) optsRef.current.onLeave();
     },
-    [closeHistory, openHistory, scrollHistory],
+    [closeHistory, openHistory, resume, scrollHistory],
   );
 
   /** Mouse reports: to the program when it wants them, otherwise the wheel scrolls history. */
@@ -570,6 +629,7 @@ export function useTerminals(opts: TerminalsOptions) {
     show,
     hide,
     create,
+    resume,
     close,
   };
 }

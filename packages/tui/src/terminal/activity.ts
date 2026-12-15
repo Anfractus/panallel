@@ -32,6 +32,19 @@ export function cleanText(text: string): string {
   return text.replace(HIDDEN, '').replace(/\s+/g, ' ').trim();
 }
 
+/** A command to show on one line: hidden characters removed, arguments with spaces quoted. */
+export function commandText(argv: string[]): string {
+  return argv
+    .map((arg) => {
+      const s = arg.replace(/\s/g, ' ').replace(HIDDEN, '');
+      return s === '' || s.includes(' ') ? `"${s.replace(/"/g, '\\"')}"` : s;
+    })
+    .join(' ');
+}
+
+/** The mark for a terminal waiting to run again after a restart. */
+export const WAITING_MARK = '↻';
+
 const WAITING: Record<NonNullable<ProgramStatus['kind']>, string> = {
   permission: 'waiting for approval',
   question: 'waiting for an answer',

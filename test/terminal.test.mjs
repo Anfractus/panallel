@@ -1,7 +1,8 @@
 // Tests for terminals: the panallel-core client (against a stand-in, and against the
 // real program when PANALLEL_CORE points to it) and drawing the screen.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,12 +19,27 @@ import {
 } from '../packages/tui/dist/terminal/core.js';
 import { TermScreen, translateInput } from '../packages/tui/dist/terminal/screen.js';
 import { MOUSE_OFF, encodeMouse, isMouseInput, mouseOn, splitMouse } from '../packages/tui/dist/terminal/mouse.js';
-import { activityOf, cleanText, describeActivity, needsAttention } from '../packages/tui/dist/terminal/activity.js';
+import { activityOf, cleanText, commandText, describeActivity, needsAttention } from '../packages/tui/dist/terminal/activity.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MOCK = { file: process.execPath, args: [path.join(here, 'mock-core.mjs')] };
 const strip = (s) => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
-const tempDir = (name) => fs.mkdtempSync(path.join(os.tmpdir(), name));
+const made = [];
+const tempDir = (name) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), name));
+  made.push(dir);
+  return dir;
+};
+// A stopped panallel-core may hold its files for a moment; what cannot go is left behind.
+after(() => {
+  for (const dir of made) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+    } catch {
+      // harmless leftover in the temp folder
+    }
+  }
+});
 
 async function until(check, what, ms = 10000) {
   const start = Date.now();
@@ -238,6 +254,46 @@ test('What programs report is summed up for the list and the header', () => {
   assert.ok(!needsAttention('working') && !needsAttention('idle'));
 });
 
+test('Commands to run again are shown on one line, as they are', () => {
+  assert.equal(commandText(['nvim', '-S', 'C:\\Users\\me\\web session.vim']), 'nvim -S "C:\\Users\\me\\web session.vim"');
+  assert.equal(commandText(['echo', '', 'say "hi"']), 'echo "" "say \\"hi\\""');
+  // Nothing can hide or turn around part of the command.
+  assert.equal(commandText(['rm\u202e', 'a\nb', 'x\u200by']), 'rm "a b" xy');
+});
+
+test('Terminals that came back after a restart wait until they are resumed', async () => {
+  const dir = tempDir('panallel-mock-core-');
+  process.env.MOCK_CORE_STATE = dir;
+  const base = { labels: {}, cols: 40, rows: 10, status: 'exited', attached: 0, created_at: 1, waiting: true };
+  const asked = { ...base, id: '1', argv: ['editor'], resume: { argv: ['editor', '--restore'], cwd: os.homedir(), reported: true } };
+  const plain = { ...base, id: '2', argv: ['server'], resume: { argv: ['server'], reported: false } };
+  fs.writeFileSync(path.join(dir, 'terminals.json'), JSON.stringify([asked, plain]));
+  const ch = await CoreChannel.open(MOCK, { start: true });
+  const events = [];
+  const stream = await EventStream.open(MOCK, (e) => events.push(e));
+  assert.deepEqual(
+    (await ch.list()).map((t) => [t.id, t.waiting]),
+    [
+      ['1', true],
+      ['2', true],
+    ],
+  );
+
+  const ran = await ch.resume('1', false);
+  assert.equal(ran.status, 'running');
+  assert.deepEqual(ran.argv, ['editor', '--restore']);
+  assert.equal(ran.waiting, undefined);
+  await until(() => events.some((e) => e.event === 'terminal.changed' && e.terminal.id === '1' && e.terminal.status === 'running'), 'the change');
+  await assert.rejects(ch.resume('1', false), (err) => err.code === -32004);
+
+  const shell = await ch.resume('2', true);
+  assert.deepEqual(shell.argv, ['mock-shell']);
+  assert.equal(shell.resume, undefined);
+  await assert.rejects(ch.resume('9', false), (err) => err.code === -32001);
+  stream.close();
+  ch.close();
+});
+
 test('Events about terminals arrive as they happen', async () => {
   process.env.MOCK_CORE_STATE = tempDir('panallel-mock-core-');
   const ch = await CoreChannel.open(MOCK, { start: true });
@@ -263,6 +319,15 @@ test('Events about terminals arrive as they happen', async () => {
 });
 
 const real = process.env.PANALLEL_CORE ? findCore() : undefined;
+
+/** Ends every terminal of the panallel-core in PANALLEL_CORE_HOME, and waits until it is gone. */
+function stopAll(core) {
+  try {
+    execFileSync(core.file, ['server', 'stop', '--all'], { stdio: 'ignore', timeout: 30000 });
+  } catch {
+    // not running
+  }
+}
 test('The real panallel-core runs a program in a terminal', { skip: real ? false : 'set PANALLEL_CORE to run it' }, async () => {
   const home = tempDir('panallel-core-home-');
   const saved = process.env.PANALLEL_CORE_HOME;
@@ -303,9 +368,78 @@ test('The real panallel-core runs a program in a terminal', { skip: real ? false
     await until(() => events.some((e) => e.event === 'terminal.removed' && e.id === s.id), 'the removed event');
     stream.close();
   } finally {
-    await ch.request('server.stop', { all: true }).catch(() => undefined);
     ch.close();
+    stopAll(real);
     if (saved === undefined) delete process.env.PANALLEL_CORE_HOME;
     else process.env.PANALLEL_CORE_HOME = saved;
+  }
+});
+
+test('The real panallel-core brings terminals back after a restart', { skip: real ? false : 'set PANALLEL_CORE to run it' }, async () => {
+  const home = tempDir('panallel-core-home-');
+  const work = tempDir('panallel-core-work-');
+  const saved = { home: process.env.PANALLEL_CORE_HOME, elevated: process.env.PANALLEL_CORE_RESUME_ELEVATED };
+  process.env.PANALLEL_CORE_HOME = home;
+  // Reports count even when the tests run with administrator rights.
+  process.env.PANALLEL_CORE_RESUME_ELEVATED = '1';
+  const keepAlive = 'setTimeout(() => {}, 600000);';
+  // A program that asks, with OSC 7577, to be started again as `again.mjs`.
+  const again = path.join(work, 'again.mjs');
+  fs.writeFileSync(again, `process.stdout.write('again ' + process.argv[2] + '\\n'); ${keepAlive}`);
+  const asker = path.join(work, 'asker.mjs');
+  fs.writeFileSync(
+    asker,
+    `import crypto from 'node:crypto';
+const b64 = (s) => Buffer.from(s).toString('base64');
+const argv = [process.execPath, ${JSON.stringify(again)}, 'asked'].map(b64).join(',');
+const body = 'pid=' + process.pid + ':time=' + Math.floor(Date.now() / 1000) + ':argv=' + argv + ':cwd=' + b64(${JSON.stringify(work)});
+const mac = crypto.createHash('sha256').update(body + ':' + process.env.OSC7577_TOKEN).digest('hex');
+process.stdout.write('\\x1b]7577;' + body + ':mac=' + mac + '\\x1b\\\\');
+${keepAlive}`,
+  );
+  let ch = await CoreChannel.open(real, { start: true });
+  try {
+    const events = [];
+    const stream = await EventStream.open(real, (e) => events.push(e));
+    const asking = await ch.start({ argv: [process.execPath, asker], cols: 60, rows: 10, cwd: work, name: 'asking' });
+    const plain = await ch.start({ argv: [process.execPath, again, 'plain'], cols: 60, rows: 10, cwd: work });
+    await until(() => events.some((e) => e.terminal?.id === asking.id && e.terminal.resume?.reported), 'the request to run again', 20000);
+    stream.close();
+    // As if the computer restarted: every program ends, the terminals are kept.
+    // The command waits until the server and every program are gone.
+    ch.close();
+    execFileSync(real.file, ['server', 'stop', '--all', '--keep'], { stdio: 'ignore' });
+
+    // Saved terminals start the server even when the app only looks.
+    ch = await CoreChannel.open(real, { start: false });
+    const list = await ch.list();
+    const back = list.find((t) => t.id === asking.id);
+    const backPlain = list.find((t) => t.id === plain.id);
+    assert.equal(back.waiting, true);
+    assert.equal(back.name, 'asking');
+    assert.deepEqual(back.resume, { argv: [process.execPath, again, 'asked'], cwd: work, reported: true });
+    assert.equal(backPlain.waiting, true);
+    assert.equal(backPlain.resume.reported, false);
+
+    const ran = await ch.resume(asking.id, false);
+    assert.equal(ran.status, 'running');
+    assert.ok(!ran.waiting);
+    await assert.rejects(ch.resume(asking.id, false), (err) => err.code === -32004);
+    const screen = new TermScreen(60, 10);
+    const att = await Attachment.open(real, asking.id, { cols: 60, rows: 10 }, { onData: (d) => screen.write(d), onExit() {} });
+    await until(() => screen.render(false).map(strip).join('\n').includes('again asked'), 'the program running again', 20000);
+    att.detach();
+    screen.dispose();
+
+    const shell = await ch.resume(plain.id, true);
+    assert.equal(shell.status, 'running');
+    assert.equal(shell.resume, undefined);
+  } finally {
+    ch.close();
+    stopAll(real);
+    for (const [key, value] of [['PANALLEL_CORE_HOME', saved.home], ['PANALLEL_CORE_RESUME_ELEVATED', saved.elevated]]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });

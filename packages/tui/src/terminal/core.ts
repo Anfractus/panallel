@@ -25,6 +25,18 @@ export interface TerminalInfo {
   created_at: number;
   /** What the programs in the terminal reported about themselves, parents first. */
   program_status?: ProgramStatus[];
+  /** The terminal came back after a restart and runs nothing until it is resumed. */
+  waiting?: boolean;
+  /** What runs when the terminal is resumed. Its text is untrusted. */
+  resume?: ResumeInfo;
+}
+
+/** A command to run again after a restart. */
+export interface ResumeInfo {
+  argv: string[];
+  cwd?: string;
+  /** A program in the terminal asked for it; otherwise it is what the terminal was started with. */
+  reported: boolean;
 }
 
 export type ProgramState = 'idle' | 'working' | 'done' | 'blocked' | 'error';
@@ -77,7 +89,7 @@ export class CoreError extends Error {
   }
 }
 
-export const CoreErrorCode = { notFound: -32001, ended: -32002, startFailed: -32003 } as const;
+export const CoreErrorCode = { notFound: -32001, ended: -32002, startFailed: -32003, notWaiting: -32004 } as const;
 
 const EXE = process.platform === 'win32' ? 'panallel-core.exe' : 'panallel-core';
 
@@ -306,6 +318,11 @@ export class CoreChannel extends Connection {
 
   kill(id: string): Promise<void> {
     return this.request('terminal.kill', { id });
+  }
+
+  /** Runs a waiting terminal's program again, or the user's shell in its folder. */
+  resume(id: string, shell: boolean): Promise<TerminalInfo> {
+    return this.request<TerminalInfo>('terminal.resume', shell ? { id, shell } : { id });
   }
 }
 
