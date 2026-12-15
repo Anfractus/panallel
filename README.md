@@ -1,4 +1,4 @@
-# Panallel
+# Diptych
 
 **All your AI models in one fast, full-screen terminal app.**
 
