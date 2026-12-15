@@ -24,14 +24,25 @@ import { newChatId, type ServiceLink } from './service.js';
 import { buildChatLines } from './render/chatLines.js';
 import { wrapLines } from './render/markdown.js';
 import { TextInput, visibleInputLines } from './ui/TextInput.js';
-import { terminalName, useTerminals, type MouseEvent, type TerminalInfo } from './terminal/useTerminals.js';
+import { termKey, terminalName, useTerminals, type MouseEvent, type Term, type TerminalInfo } from './terminal/useTerminals.js';
 import { isMouseInput } from './terminal/mouse.js';
 import { ACTIVITY_MARK, WAITING_MARK, activityOf, cleanText, commandText, describeActivity } from './terminal/activity.js';
 
 type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'confirm' | 'login' | 'terminal';
 type Tone = 'info' | 'ok' | 'error';
 type PickerItem = { kind: 'header'; label: string; hint?: string } | { kind: 'model'; model: ModelInfo };
-type SideItem = { key: string; kind: 'new-chat' | 'chat' | 'new-terminal' | 'terminal'; label: string; id?: string; term?: TerminalInfo };
+type SideItem = {
+  key: string;
+  kind: 'new-chat' | 'chat' | 'new-terminal' | 'terminal';
+  label: string;
+  id?: string;
+  term?: Term;
+  /** For terminals: the machine they run on; undefined for this computer. */
+  machine?: string;
+};
+
+/** ' on vps' for a terminal on a machine, nothing for this computer. */
+const onMachine = (machine: string | undefined) => (machine ? ` on ${machine}` : '');
 
 function truncate(s: string, w: number): string {
   if (stringWidth(s) <= w) return s;
@@ -141,7 +152,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const [mode, setMode] = useState<Mode>('input');
   // The selected line in the list, by key, so it stays put when the list changes.
   const [sideKey, setSideKey] = useState('');
-  const [closing, setClosing] = useState<TerminalInfo | null>(null);
+  const [closing, setClosing] = useState<Term | null>(null);
   const [input, setInput] = useState('');
   const [notice, setNotice] = useState<{ text: string; tone: Tone } | null>(null);
   const lastBell = useRef(0);
@@ -175,10 +186,10 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     onMessage: (text, tone) => flash(text, tone, tone === 'error' ? 10000 : 6000),
     onActivity: (t, s) => {
       // Nothing to tell about the terminal being looked at.
-      if (mode === 'terminal' && terms.shown?.id === t.id) return;
+      if (mode === 'terminal' && terms.shown && termKey(terms.shown) === termKey(t)) return;
       const msg = s.msg ? cleanText(s.msg) : '';
       const what = `${s.state === 'error' ? '' : 'is '}${describeActivity(s, false)}`;
-      flash(`"${terminalName(t)}" ${what}${msg ? `: ${msg}` : ''}`, s.state === 'done' ? 'ok' : s.state === 'error' ? 'error' : 'info', s.state === 'blocked' ? 15000 : 8000);
+      flash(`"${terminalName(t)}"${onMachine(t.machine)} ${what}${msg ? `: ${msg}` : ''}`, s.state === 'done' ? 'ok' : s.state === 'error' ? 'error' : 'info', s.state === 'blocked' ? 15000 : 8000);
       // A bell, at most every few seconds.
       if (Date.now() - lastBell.current > 3000) {
         lastBell.current = Date.now();
@@ -401,11 +412,14 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     setMode('input');
   }, [showChat, terms.hide]);
 
-  const newTerminal = useCallback(() => {
-    void terms.create().then((ok) => {
-      if (ok) setMode('terminal');
-    });
-  }, [terms.create]);
+  const newTerminal = useCallback(
+    (machine?: string) => {
+      void terms.create(machine).then((ok) => {
+        if (ok) setMode('terminal');
+      });
+    },
+    [terms.create],
+  );
 
   const runCommand = useCallback(
     (cmd: Command) => {
@@ -447,7 +461,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           if (!current.messages.length) return flash('This chat is already empty.');
           return setMode('confirm');
         case 'terminal':
-          return newTerminal();
+          return newTerminal(cmd.machine);
         case 'help':
           return setMode('help');
         case 'quit':
@@ -513,32 +527,43 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const start = Math.max(0, lines.length - chatInnerH - effScroll);
   const visible = lines.slice(start, start + chatInnerH);
 
-  // Terminals first (there are few), then chats.
+  // Terminals first (there are few): this computer's, then each machine's. Then chats.
   const sideItems = useMemo<SideItem[]>(() => {
     const out: SideItem[] = [];
     if (terms.available) {
-      out.push({ key: '__newterm', kind: 'new-terminal', label: '+ New terminal' });
-      const names = terms.list.map(terminalName);
-      terms.list.forEach((t, i) => {
-        const name = names[i]!;
-        const label = names.filter((n) => n === name).length > 1 ? `${name} #${t.id}` : name;
-        out.push({ key: `t:${t.id}`, kind: 'terminal', id: t.id, term: t, label });
-      });
+      for (const g of terms.groups) {
+        const m = g.machine;
+        out.push({ key: `__newterm:${m ?? ''}`, kind: 'new-terminal', label: '+ New terminal', machine: m });
+        const names = g.terminals.map(terminalName);
+        g.terminals.forEach((t, i) => {
+          const name = names[i]!;
+          const label = names.filter((n) => n === name).length > 1 ? `${name} #${t.id}` : name;
+          out.push({ key: `t:${termKey(t)}`, kind: 'terminal', id: t.id, term: t, label, machine: m });
+        });
+      }
     }
     out.push({ key: '__new', kind: 'new-chat', label: '+ New chat' });
     for (const c of chats) out.push({ key: c.id, kind: 'chat', id: c.id, label: c.title });
     return out;
-  }, [chats, terms.available, terms.list]);
-  const currentKey = terms.shown ? `t:${terms.shown.id}` : current.id;
+  }, [chats, terms.available, terms.groups]);
+  const currentKey = terms.shown ? `t:${termKey(terms.shown)}` : current.id;
   const sidebarIndex = Math.max(0, sideItems.findIndex((it) => it.key === sideKey));
   const selectedItem = sideItems[sidebarIndex];
   // The list's lines: section titles are lines of their own; only items can be selected.
+  // With machines, each has a section of its own, and this computer's is named too.
+  const withMachines = terms.groups.length > 1;
   const sideLines: { key: string; text: string; item?: number }[] = [];
   sideItems.forEach((it, i) => {
-    if (it.kind === 'new-terminal') sideLines.push({ key: 'h:t', text: 'Terminals' });
+    if (it.kind === 'new-terminal') {
+      if (i > 0) sideLines.push({ key: `h:gap:${it.key}`, text: ' ' });
+      const g = terms.groups.find((x) => x.machine === it.machine);
+      const note =
+        g?.state === 'unreachable' ? chalk.red(' · not reachable') : g?.state === 'connecting' && it.machine ? chalk.gray(' · connecting…') : '';
+      sideLines.push({ key: `h:${it.key}`, text: chalk.bold(withMachines ? (it.machine ?? 'This computer') : 'Terminals') + note });
+    }
     if (it.kind === 'new-chat') {
       if (i > 0) sideLines.push({ key: 'h:gap', text: ' ' });
-      sideLines.push({ key: 'h:c', text: 'Chats' });
+      sideLines.push({ key: 'h:c', text: chalk.bold('Chats') });
     }
     sideLines.push({ key: it.key, text: it.label, item: i });
   });
@@ -562,9 +587,9 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     else if (it.kind === 'chat') {
       openChat(it.id!);
       setMode('input');
-    } else if (it.kind === 'new-terminal') newTerminal();
+    } else if (it.kind === 'new-terminal') newTerminal(it.machine);
     else
-      void terms.show(it.id!).then((ok) => {
+      void terms.show({ machine: it.machine, id: it.id! }).then((ok) => {
         if (ok) setMode('terminal');
       });
   };
@@ -614,7 +639,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       return;
     }
     if (mode === 'confirm' && closing) {
-      if (inp === 'y' || inp === 'Y') void terms.close(closing.id);
+      if (inp === 'y' || inp === 'Y') void terms.close(closing);
       if (inp === 'y' || inp === 'Y' || inp === 'n' || inp === 'N' || key.escape) {
         setClosing(null);
         setMode('sidebar');
@@ -836,7 +861,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const statusLeft =
     mode === 'confirm' && closing
       ? chalk.yellow(
-          `Close "${terminalName(closing)}"?${closing.waiting ? ' It will not run again.' : closing.status === 'running' ? ' Its program will be ended.' : ''}  y yes · n no`,
+          `Close "${terminalName(closing)}"${onMachine(closing.machine)}?${closing.waiting ? ' It will not run again.' : closing.status === 'running' ? ' Its program will be ended.' : ''}  y yes · n no`,
         )
       : termView && notice
         ? toneColor(notice.tone)(notice.text)
@@ -846,7 +871,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   let termStatus = '';
   if (terms.shown) {
     const t = terms.shown;
-    const info = terms.list.find((x) => x.id === t.id) ?? t.info;
+    const info = terms.list.find((x) => termKey(x) === termKey(t)) ?? t.info;
     const name = info ? terminalName(info) : `Terminal ${t.id}`;
     const act = info ? activityOf(info) : undefined;
     const actColor = !act ? chalk.green : act.state === 'blocked' ? chalk.yellow : act.state === 'error' ? chalk.red : act.state === 'done' ? chalk.green : act.state === 'working' ? chalk.cyan : chalk.gray;
@@ -863,10 +888,10 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           : t.state === 'ended'
             ? chalk.gray(t.exitCode === null || t.exitCode === undefined ? 'ended' : `ended · exit code ${t.exitCode}`)
             : running;
-    termStatus = `${name} · ${termCols}×${termRows}`;
+    termStatus = `${name}${onMachine(t.machine)} · ${termCols}×${termRows}`;
     termPane = (
       <Box flexDirection="column" width={rightW} height={mainH} borderStyle="round" borderColor={mode === 'terminal' ? 'cyan' : 'gray'}>
-        <Text>{spread(` ${chalk.bold(name)}`, `${state} `, termCols)}</Text>
+        <Text>{spread(` ${chalk.bold(name)}${chalk.gray(onMachine(t.machine))}`, `${state} `, termCols)}</Text>
         <Box height={termRows} overflow="hidden">
           <Text>{t.state === 'waiting' ? waitingLines(info, termCols, mode === 'terminal').join('\n') : terms.lines.join('\n')}</Text>
         </Box>
@@ -880,7 +905,13 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         {sidebarW > 0 && (
           <Box flexDirection="column" width={sidebarW} borderStyle="round" borderColor={mode === 'sidebar' ? 'cyan' : 'gray'} paddingX={1}>
             {sideLines.slice(sideFrom, sideFrom + sideListH).map((l) => {
-              if (l.item === undefined) return <Text key={l.key} bold>{l.text}</Text>;
+              if (l.item === undefined) {
+                return (
+                  <Text key={l.key} wrap="truncate">
+                    {l.text}
+                  </Text>
+                );
+              }
               const it = sideItems[l.item]!;
               const isCurrent = it.key === currentKey;
               const waiting = it.term?.waiting === true;

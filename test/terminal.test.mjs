@@ -20,6 +20,7 @@ import {
 import { TermScreen, translateInput } from '../packages/tui/dist/terminal/screen.js';
 import { MOUSE_OFF, encodeMouse, isMouseInput, mouseOn, splitMouse } from '../packages/tui/dist/terminal/mouse.js';
 import { activityOf, cleanText, commandText, describeActivity, needsAttention } from '../packages/tui/dist/terminal/activity.js';
+import { CoreLink, listMachines, termKey } from '../packages/tui/dist/terminal/link.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MOCK = { file: process.execPath, args: [path.join(here, 'mock-core.mjs')] };
@@ -316,6 +317,78 @@ test('Events about terminals arrive as they happen', async () => {
   await until(() => events.some((e) => e.event === 'terminal.removed' && e.id === t.id), 'the removed event');
   stream.close();
   ch.close();
+});
+
+test('Machines are listed, and each has its own terminals', async () => {
+  const dir = tempDir('panallel-mock-core-');
+  process.env.MOCK_CORE_STATE = dir;
+  assert.deepEqual(await listMachines(MOCK), []);
+  const machines = [
+    { name: 'vps', destination: 'me@vps.example' },
+    { name: 'down', destination: 'down.example', unreachable: true },
+    // Never passed on: it would read as an option.
+    { name: '-oProxyCommand=x', destination: 'x' },
+  ];
+  fs.writeFileSync(path.join(dir, 'machines.json'), JSON.stringify(machines));
+  assert.deepEqual(await listMachines(MOCK), ['vps', 'down']);
+
+  let changes = 0;
+  const local = new CoreLink(MOCK, undefined, () => changes++);
+  const vps = new CoreLink(MOCK, 'vps', () => changes++);
+  const down = new CoreLink(MOCK, 'down', () => changes++);
+  try {
+    assert.deepEqual(vps.cmd.args.slice(-2), ['--on', 'vps']);
+    // No server there yet is not an error; a machine that cannot be reached is.
+    await assert.rejects(vps.connect(false), (err) => err.code === 'not-running');
+    assert.equal(vps.state, 'stopped');
+    assert.equal(vps.error, undefined);
+    await assert.rejects(down.connect(false), (err) => err.code === 'closed');
+    assert.equal(down.state, 'unreachable');
+    assert.match(down.error, /Connection timed out/);
+    assert.ok(changes >= 2);
+
+    // A terminal started on the machine is listed there only, as the machine's.
+    const ch = await vps.connect(true);
+    assert.equal(vps.state, 'ready');
+    const t = await ch.start({ cols: 40, rows: 10 });
+    await vps.readList();
+    assert.deepEqual(
+      vps.terminals.map((x) => [x.id, x.machine]),
+      [[t.id, 'vps']],
+    );
+    await assert.rejects(local.connect(false), (err) => err.code === 'not-running');
+    const lt = await (await local.connect(true)).start({ cols: 40, rows: 10 });
+    await local.readList();
+    assert.deepEqual(
+      local.terminals.map((x) => [x.id, x.machine]),
+      [[lt.id, undefined]],
+    );
+    // The same id on two machines is two terminals.
+    assert.equal(lt.id, t.id);
+    assert.notEqual(termKey(local.terminals[0]), termKey(vps.terminals[0]));
+
+    // Typing reaches the terminal on the machine.
+    let out = '';
+    const att = await Attachment.open(vps.cmd, t.id, { cols: 40, rows: 10 }, { onData: (d) => (out += d.toString('utf8')), onExit() {} });
+    att.write('hi\r');
+    await until(() => out.includes('you typed: hi'), 'the echo on the machine');
+    att.detach();
+
+    // A terminal started there from elsewhere shows up as it happens.
+    const other = await CoreChannel.open(vps.cmd, { start: false });
+    const t2 = await other.start({ cols: 40, rows: 10 });
+    await until(() => vps.terminals.some((x) => x.id === t2.id), 'the event from the machine');
+    other.close();
+    assert.deepEqual(
+      local.terminals.map((x) => x.id),
+      [lt.id],
+    );
+  } finally {
+    local.close();
+    vps.close();
+    down.close();
+  }
+  await assert.rejects(vps.connect(false), /removed/);
 });
 
 const real = process.env.PANALLEL_CORE ? findCore() : undefined;

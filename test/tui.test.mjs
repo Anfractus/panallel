@@ -16,6 +16,10 @@ test('Commands are parsed', () => {
   assert.equal(parseCommand('/effort extreme').kind, 'error');
   assert.deepEqual(parseCommand('/terminal'), { kind: 'terminal' });
   assert.deepEqual(parseCommand('/term'), { kind: 'terminal' });
+  assert.deepEqual(parseCommand('/terminal VPS'), { kind: 'terminal', machine: 'vps' });
+  assert.deepEqual(parseCommand('/terminal local'), { kind: 'terminal' });
+  assert.equal(parseCommand('/terminal -oProxyCommand=x').kind, 'error');
+  assert.equal(parseCommand('/terminal vps extra').kind, 'error');
   assert.equal(parseCommand('hello'), undefined);
   assert.equal(parseCommand('/unknown').kind, 'error');
 });

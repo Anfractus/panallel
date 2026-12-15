@@ -9,7 +9,8 @@ export type Command =
   | { kind: 'system'; text: string }
   | { kind: 'currency'; value?: { code: string; rate: number } | null }
   | { kind: 'delete' }
-  | { kind: 'terminal' }
+  /** `machine` is undefined for this computer. */
+  | { kind: 'terminal'; machine?: string }
   | { kind: 'help' }
   | { kind: 'quit' }
   | { kind: 'error'; message: string };
@@ -26,7 +27,7 @@ export const COMMAND_HELP: [string, string][] = [
   ['/system <text>', 'set a system prompt (leave empty to clear)'],
   ['/currency <code> <rate>', 'also show costs in your currency, e.g. /currency EUR 0.92'],
   ['/delete', 'delete this chat'],
-  ['/terminal', 'open a new terminal'],
+  ['/terminal [machine]', 'open a new terminal, here or on one of your machines'],
   ['/help', 'show this screen'],
   ['/quit', 'exit (ctrl+c)'],
 ];
@@ -89,7 +90,10 @@ export function parseCommand(raw: string): Command | undefined {
       return { kind: 'delete' };
     case 'terminal':
     case 'term':
-      return { kind: 'terminal' };
+      // 'local' is this computer; panallel-core keeps that name for it.
+      if (!arg || arg === 'local') return { kind: 'terminal' };
+      if (/^[a-z0-9][a-z0-9-]{0,31}$/.test(arg) && rest.length === 1) return { kind: 'terminal', machine: arg };
+      return { kind: 'error', message: 'Usage: /terminal  or  /terminal <machine>' };
     case 'help':
     case '?':
       return { kind: 'help' };

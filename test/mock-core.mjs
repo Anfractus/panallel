@@ -5,15 +5,38 @@
 // A subscribed connection watches the file and sends events for what changed.
 // Tests write terminals with `waiting: true` into the file to stand for ones
 // that came back after a restart; `terminal.resume` runs them again.
+// Machines are listed in machines.json; `--on <machine>` keeps that machine's
+// terminals in a folder of its own, and one marked `unreachable` fails like ssh.
 import fs from 'node:fs';
 import path from 'node:path';
 
-const args = process.argv.slice(2);
+let args = process.argv.slice(2);
+const home = process.env.MOCK_CORE_STATE;
+const machinesFile = path.join(home, 'machines.json');
+const machines = fs.existsSync(machinesFile) ? JSON.parse(fs.readFileSync(machinesFile, 'utf8')) : [];
+if (args[0] === 'machine' && args[1] === 'ls' && args[2] === '--json') {
+  process.stdout.write(JSON.stringify(machines, null, 2) + '\n');
+  process.exit(0);
+}
+let dir = home;
+if (args[0] === '--on') {
+  const m = machines.find((x) => x.name === args[1]);
+  if (!m) {
+    process.stderr.write(`panallel-core: there is no machine named ${args[1]}\n`);
+    process.exit(2);
+  }
+  if (m.unreachable) {
+    process.stderr.write(`ssh: connect to host ${m.destination} port 22: Connection timed out\n`);
+    process.exit(255);
+  }
+  dir = path.join(home, `on-${m.name}`);
+  fs.mkdirSync(dir, { recursive: true });
+  args = args.slice(2);
+}
 if (args[0] !== 'connect') {
-  process.stderr.write('panallel-core: mock knows only `connect`\n');
+  process.stderr.write('panallel-core: mock knows only `connect` and `machine ls --json`\n');
   process.exit(2);
 }
-const dir = process.env.MOCK_CORE_STATE;
 const running = path.join(dir, 'running');
 const stateFile = path.join(dir, 'terminals.json');
 if (!fs.existsSync(running)) {

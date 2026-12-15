@@ -9,7 +9,7 @@ Panallel is built by [Anfractus](https://github.com/Anfractus).
 ## Why Panallel
 
 - **Replies keep going.** Close the window in the middle of a long answer and Panallel finishes it anyway. Open Panallel again and the full reply is waiting. You can also start a new chat while another reply is still being written.
-- **Your shell, right next to your chats.** Open a real terminal inside Panallel with `/terminal`. Programs in it keep running after you close Panallel, and are right where you left them when you come back.
+- **Your shell, right next to your chats.** Open a real terminal inside Panallel with `/terminal`. Programs in it keep running after you close Panallel, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer.
 - **Every model, one window.** DeepSeek, ChatGPT and the OpenAI API side by side. Press `ctrl+p` and pick another model mid-conversation.
 - **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed.
 - **Know what you spend.** Every pay-as-you-go reply shows its token count and cost, plus a running total for the chat. DeepSeek's peak and off-peak prices are applied automatically, and you can show costs in your own currency too.
@@ -81,6 +81,8 @@ Every terminal panallel-core is running shows up in the list, including ones you
 
 **Back after a restart.** Restart your computer and your terminals are back in the list, with their names and folders. Shells open again by themselves. Other programs wait for you, marked `↻`: open one to see the exact command it would run, then press `enter` to run it again, or `s` to open a shell in its folder instead. Programs can ask to come back a certain way, such as an editor reopening the files you had open (with the OSC 7577 escape sequence), and nothing runs until you say so.
 
+**Your own servers.** Add a server once with panallel-core (`panallel-core machine add me@my-server`, see its README), and it gets a section of its own in the list, with its terminals and its own **+ New terminal**. You can also type `/terminal my-server`. These terminals run on the server itself, so builds and agents keep going even while your laptop is off, and everything here works the same way: history, the mouse, status marks, and coming back after the server restarts. A server that cannot be reached is marked in the list, and Panallel keeps checking on it.
+
 **Know when an agent needs you.** Programs and coding agents that report their status (with the OSC 7501 escape sequence) show it right in Panallel: `◌` while they work, `✓` when they are done, `!` when they wait for your approval or answer, and `✗` when they fail. The terminal's title bar shows what they are doing, such as `working 40%: Building the app`. When a terminal in the background finishes, fails or starts waiting for you, Panallel tells you in the status bar and rings the bell, so you can get on with something else while your agents work.
 
 ## Commands
@@ -96,7 +98,7 @@ Every terminal panallel-core is running shows up in the list, including ones you
 | `/system <text>` | Set a system prompt (leave empty to clear it) |
 | `/currency <code> <rate>` | Also show costs in your currency, e.g. `/currency EUR 0.92` (`/currency off` to stop) |
 | `/delete` | Delete the current chat |
-| `/terminal` | Open a new terminal |
+| `/terminal [machine]` | Open a new terminal, on this computer or on one of your servers |
 | `/help` | Show all commands and shortcuts |
 | `/quit` | Exit |
 
@@ -150,7 +152,7 @@ If one of these files is ever damaged, Panallel never overwrites it. It moves th
 - [x] Chats that keep running after you close the window
 - [ ] Coding agents that keep running after you close the window. Start a chat in your terminal and pick it up in the desktop app
 - [ ] See what your agents changed: a file tree, a file viewer and side-by-side diffs
-- [ ] Remote machines: run your agents on your own server over SSH, even while your laptop is off
+- [x] Terminals on your own servers over SSH: your agents keep running there, even while your laptop is off
 - [x] See at a glance when an agent is working, done or waiting for you
 - [x] Terminals that come back after you restart your computer
 - [ ] Desktop notifications the moment an agent finishes or needs you

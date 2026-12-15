@@ -2,26 +2,40 @@ import path from 'node:path';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStdin, useStdout } from 'ink';
 import { activityOf, needsAttention } from './activity.js';
-import { Attachment, CoreChannel, CoreError, CoreErrorCode, EventStream, coreMissingMessage, findCore, type CoreEvent, type ProgramStatus, type TerminalInfo } from './core.js';
+import { Attachment, CoreError, CoreErrorCode, coreMissingMessage, findCore, type ProgramStatus, type TerminalInfo } from './core.js';
+import { CoreLink, listMachines, type LinkState, type Term, type TermRef } from './link.js';
 import { MOUSE_OFF, encodeMouse, mouseOn, splitMouse, type MouseEvent } from './mouse.js';
 import { LEAVE_KEY, TermScreen, translateInput } from './screen.js';
 
 export type { ProgramStatus, ResumeInfo, TerminalInfo } from './core.js';
+export { termKey, type Term, type TermRef } from './link.js';
 export type { MouseEvent } from './mouse.js';
 
 /** The terminal on screen. */
 export interface ShownTerminal {
   id: string;
-  info?: TerminalInfo;
+  /** The machine it runs on; undefined for this computer. */
+  machine?: string;
+  info?: Term;
   /** `waiting`: it came back after a restart and runs nothing until it is resumed. */
   state: 'connecting' | 'running' | 'ended' | 'lost' | 'waiting';
   exitCode?: number | null;
 }
 
+/** The terminals of this computer or of one machine. */
+export interface TermGroup {
+  /** Undefined for this computer. */
+  machine?: string;
+  state: LinkState;
+  /** Why the machine could not be reached. */
+  error?: string;
+  terminals: Term[];
+}
+
 const POLL_MS = 2000;
-/** With events coming in, the list is still read again this often, to be safe. */
-const EVENTS_POLL_MS = 15000;
-const RETRY_MS = 3000;
+/** The list of machines is read again this often, and at most this often when asked. */
+const MACHINES_MS = 60000;
+const MACHINES_AGAIN_MS = 5000;
 const PASTE_ON = '\x1b[?2004h';
 const PASTE_OFF = '\x1b[?2004l';
 /** Lines of history fetched when scrolling back. */
@@ -75,30 +89,28 @@ export interface TerminalsOptions {
   onMouseOutside: (ev: MouseEvent) => void;
   onMessage: (text: string, tone: 'info' | 'ok' | 'error') => void;
   /** A program in a terminal just finished, failed or started waiting for the user. */
-  onActivity?: (terminal: TerminalInfo, status: ProgramStatus) => void;
+  onActivity?: (terminal: Term, status: ProgramStatus) => void;
 }
+
+const here = (machine: string | undefined) => (machine ? ` on ${machine}` : '');
 
 export function useTerminals(opts: TerminalsOptions) {
   const core = useMemo(() => findCore(), []);
   const { stdin } = useStdin();
   const { stdout } = useStdout();
-  const [list, setListState] = useState<TerminalInfo[]>([]);
-  const listKey = useRef('');
-  const listRef = useRef<TerminalInfo[]>([]);
-  // Per terminal, the newest status already seen, so each one is told once.
-  const noted = useRef(new Map<string, number>());
-  // Terminals already told about as waiting to run again.
-  const waitingNoted = useRef(new Set<string>());
+  // One link per panallel-core: '' for this computer, then each machine by name.
+  const links = useRef(new Map<string, CoreLink>());
+  const [linksVersion, setLinksVersion] = useState(0);
+  // Per link and terminal, the newest status already seen, so each one is told once.
+  const noted = useRef(new Map<string, Map<string, number>>());
+  // Per link, terminals already told about as waiting to run again.
+  const waitingNoted = useRef(new Map<string, Set<string>>());
+  const machinesRead = useRef(0);
+  const machinesBusy = useRef<Promise<void> | null>(null);
   const resuming = useRef(false);
-  const eventsRef = useRef<EventStream | null>(null);
-  const eventsBusy = useRef(false);
-  /** This panallel-core does not send events. */
-  const noEvents = useRef(false);
-  const lastRead = useRef(0);
   const [shown, setShown] = useState<ShownTerminal | null>(null);
   const shownRef = useRef<ShownTerminal | null>(null);
   const [frame, setFrame] = useState(0);
-  const chanRef = useRef<CoreChannel | null>(null);
   const attRef = useRef<Attachment | null>(null);
   const screenRef = useRef<TermScreen | null>(null);
   // History shown in place of the live screen, read from panallel-core.
@@ -107,37 +119,48 @@ export function useTerminals(opts: TerminalsOptions) {
   const historyBusy = useRef(false);
   const [historyUp, setHistoryUp] = useState<number | null>(null);
   const showSeq = useRef(0);
-  const lastTry = useRef(0);
   const drawTimer = useRef<NodeJS.Timeout | undefined>(undefined);
   const resizeTimer = useRef<NodeJS.Timeout | undefined>(undefined);
   const optsRef = useRef(opts);
   optsRef.current = opts;
 
-  const setList = useCallback((next: TerminalInfo[]) => {
-    const key = JSON.stringify(next);
-    if (key === listKey.current) return;
-    listKey.current = key;
-    listRef.current = next;
+  const linkFor = useCallback((machine: string | undefined) => links.current.get(machine ?? ''), []);
+  const findTerm = useCallback((ref: TermRef) => linkFor(ref.machine)?.terminals.find((t) => t.id === ref.id), [linkFor]);
+  /** The terminal is the one on screen. */
+  const isShown = useCallback((ref: TermRef) => {
+    const s = shownRef.current;
+    return Boolean(s && s.id === ref.id && s.machine === ref.machine);
+  }, []);
+
+  /** A link's list or state changed: tell about what needs the user, then draw again. */
+  const onLinkChange = useCallback((link: CoreLink) => {
+    const key = link.machine ?? '';
+    if (links.current.get(key) !== link) return;
     // Tell about states that started since the last look. A terminal seen for
     // the first time is only noted: what it did before is old news.
-    const seen = noted.current;
+    const seen = noted.current.get(key) ?? new Map<string, number>();
     const now = new Map<string, number>();
-    for (const t of next) {
+    for (const t of link.terminals) {
       const a = activityOf(t);
       const before = seen.get(t.id);
       now.set(t.id, Math.max(before ?? 0, a?.since ?? 0));
       if (a && before !== undefined && a.since > before && needsAttention(a.state)) optsRef.current.onActivity?.(t, a);
     }
-    noted.current = now;
-    const waiting = next.filter((t) => t.waiting).map((t) => t.id);
-    const fresh = waiting.filter((id) => !waitingNoted.current.has(id)).length;
-    waitingNoted.current = new Set(waiting);
+    noted.current.set(key, now);
+    const told = waitingNoted.current.get(key) ?? new Set<string>();
+    const waiting = link.terminals.filter((t) => t.waiting).map((t) => t.id);
+    const fresh = waiting.filter((id) => !told.has(id)).length;
+    waitingNoted.current.set(key, new Set(waiting));
     if (fresh > 0) {
-      const what = fresh === 1 ? 'A terminal came back after the restart; open it to run it again.' : `${fresh} terminals came back after the restart; open one to run it again.`;
+      const after = link.machine ? `after ${link.machine} restarted` : 'after the restart';
+      const what = fresh === 1 ? `A terminal came back ${after}; open it to run it again.` : `${fresh} terminals came back ${after}; open one to run it again.`;
       optsRef.current.onMessage(what, 'info');
     }
-    setListState(next);
+    setLinksVersion((v) => v + 1);
   }, []);
+
+  // This computer's link, made once.
+  if (core && !links.current.has('')) links.current.set('', new CoreLink(core, undefined, onLinkChange));
 
   const setShownBoth = useCallback((next: ShownTerminal | null | ((s: ShownTerminal | null) => ShownTerminal | null)) => {
     const value = typeof next === 'function' ? next(shownRef.current) : next;
@@ -153,89 +176,6 @@ export function useTerminals(opts: TerminalsOptions) {
       setFrame((f) => f + 1);
     }, 30);
   }, []);
-
-  const refreshList = useCallback(
-    async (ch: CoreChannel) => {
-      lastRead.current = Date.now();
-      try {
-        setList(await ch.list());
-      } catch {
-        // the channel reports its own end
-      }
-    },
-    [setList],
-  );
-
-  /** Applies an event to the list. */
-  const onEvent = useCallback(
-    (e: CoreEvent) => {
-      if (e.event === 'resync') {
-        if (chanRef.current?.open) void refreshList(chanRef.current);
-        return;
-      }
-      const cur = listRef.current;
-      if (e.event === 'terminal.removed') return setList(cur.filter((t) => t.id !== e.id));
-      const t = e.terminal;
-      if (cur.some((x) => x.id === t.id)) return setList(cur.map((x) => (x.id === t.id ? t : x)));
-      // Only a start adds a terminal; a change can come late, for one already removed.
-      if (e.event === 'terminal.started') setList([...cur, t].sort((a, b) => Number(a.id) - Number(b.id)));
-    },
-    [refreshList, setList],
-  );
-
-  /** Hears about changes as they happen; older versions of panallel-core are read in turns instead. */
-  const openEvents = useCallback(async () => {
-    if (!core || eventsRef.current?.open || eventsBusy.current || noEvents.current) return;
-    eventsBusy.current = true;
-    try {
-      const stream = await EventStream.open(core, onEvent);
-      eventsRef.current = stream;
-      stream.onClose(() => {
-        if (eventsRef.current === stream) eventsRef.current = null;
-      });
-      // Changes made while subscribing are in the list read after it.
-      if (chanRef.current?.open) await refreshList(chanRef.current);
-    } catch (err) {
-      // The list is read in turns instead.
-      if ((err as CoreError).code === -32601) noEvents.current = true;
-    } finally {
-      eventsBusy.current = false;
-    }
-  }, [core, onEvent, refreshList]);
-
-  /** Connects for requests; `start` also starts the server when it is not running. */
-  const connect = useCallback(
-    async (start: boolean): Promise<CoreChannel> => {
-      if (chanRef.current?.open) return chanRef.current;
-      if (!core) throw new CoreError(coreMissingMessage(), 'spawn');
-      lastTry.current = Date.now();
-      const ch = await CoreChannel.open(core, { start });
-      if (chanRef.current?.open) {
-        ch.close();
-        return chanRef.current;
-      }
-      chanRef.current = ch;
-      ch.onClose(() => {
-        if (chanRef.current !== ch) return;
-        chanRef.current = null;
-        eventsRef.current?.close();
-        eventsRef.current = null;
-        setList([]);
-      });
-      await refreshList(ch);
-      void openEvents();
-      return ch;
-    },
-    [core, openEvents, refreshList, setList],
-  );
-
-  /** Looks for terminals again, without starting the server. */
-  const refresh = useCallback(() => {
-    if (!core) return;
-    if (chanRef.current?.open) return void refreshList(chanRef.current);
-    if (Date.now() - lastTry.current < RETRY_MS) return;
-    connect(false).catch(() => undefined);
-  }, [connect, core, refreshList]);
 
   /** Back to the live screen. */
   const closeHistory = useCallback(() => {
@@ -257,9 +197,11 @@ export function useTerminals(opts: TerminalsOptions) {
       historyBusy.current = true;
       const seq = ++historySeq.current;
       try {
-        const ch = await connect(false);
+        const link = linkFor(s.machine);
+        if (!link) return;
+        const ch = await link.connect(false);
         const r = await ch.request<{ text: string }>('terminal.read', { id: s.id, format: 'vt', lines: HISTORY_LINES });
-        if (seq !== historySeq.current || shownRef.current?.id !== s.id) return;
+        if (seq !== historySeq.current || !isShown(s)) return;
         const { cols, rows } = optsRef.current;
         const screen = new TermScreen(cols, rows, { scrollback: HISTORY_LINES + rows });
         await new Promise<void>((done) => screen.write(r.text.replace(/\r?\n/g, '\r\n'), done));
@@ -277,7 +219,7 @@ export function useTerminals(opts: TerminalsOptions) {
         if (seq === historySeq.current) historyBusy.current = false;
       }
     },
-    [connect],
+    [isShown, linkFor],
   );
 
   /** Scrolls through the history; going past the bottom returns to the live screen. */
@@ -311,34 +253,37 @@ export function useTerminals(opts: TerminalsOptions) {
 
   /** Puts a terminal on screen and follows its output. */
   const show = useCallback(
-    async (id: string): Promise<boolean> => {
-      if (!core) {
-        optsRef.current.onMessage(coreMissingMessage(), 'error');
+    async (ref: TermRef): Promise<boolean> => {
+      const { id, machine } = ref;
+      const link = linkFor(machine);
+      if (!core || !link) {
+        optsRef.current.onMessage(core ? `There is no machine named ${machine}.` : coreMissingMessage(), 'error');
         return false;
       }
       const cur = shownRef.current;
-      const info = listRef.current.find((t) => t.id === id);
-      if (cur?.id === id && (attRef.current?.open || cur.state === 'connecting' || (cur.state === 'waiting' && info?.waiting))) return true;
+      const info = link.terminals.find((t) => t.id === id);
+      if (cur && isShown(ref) && (attRef.current?.open || cur.state === 'connecting' || (cur.state === 'waiting' && info?.waiting))) return true;
       hide();
       // Nothing runs in it yet: there is no screen to follow until it is resumed.
       if (info?.waiting) {
-        setShownBoth({ id, info, state: 'waiting' });
+        setShownBoth({ id, machine, info, state: 'waiting' });
         return true;
       }
       const seq = showSeq.current;
       const { cols, rows } = optsRef.current;
       const screen = new TermScreen(cols, rows);
       screenRef.current = screen;
-      setShownBoth({ id, info, state: 'connecting' });
+      setShownBoth({ id, machine, info, state: 'connecting' });
+      const mine = (s: ShownTerminal | null) => Boolean(s && s.id === id && s.machine === machine);
       try {
-        const att = await Attachment.open(core, id, { cols, rows }, {
+        const att = await Attachment.open(link.cmd, id, { cols, rows }, {
           onData: (data) => {
             if (screenRef.current === screen) screen.write(data, scheduleDraw);
           },
           // May come before the attach reply is handled, for a program that already ended.
           onExit: (exitCode) => {
             if (seq !== showSeq.current) return;
-            setShownBoth((s) => (s && s.id === id ? { ...s, state: 'ended', exitCode } : s));
+            setShownBoth((s) => (s && mine(s) ? { ...s, state: 'ended', exitCode } : s));
             const why = exitCode === null ? 'The program ended.' : `The program ended with exit code ${exitCode}.`;
             optsRef.current.onMessage(why, exitCode ? 'error' : 'info');
           },
@@ -352,14 +297,15 @@ export function useTerminals(opts: TerminalsOptions) {
           if (attRef.current !== att) return;
           attRef.current = null;
           if (shownRef.current?.state !== 'ended') {
-            setShownBoth((s) => (s && s.id === id ? { ...s, state: 'lost' } : s));
-            optsRef.current.onMessage('Lost the connection to the terminal.', 'error');
+            setShownBoth((s) => (s && mine(s) ? { ...s, state: 'lost' } : s));
+            optsRef.current.onMessage(`Lost the connection to the terminal${here(machine)}.`, 'error');
           }
         });
+        const attached: Term = { ...att.info, machine };
         setShownBoth((s) => {
-          if (!s || s.id !== id) return s;
-          if (s.state === 'ended') return { ...s, info: att.info };
-          return { ...s, info: att.info, state: att.info.status === 'exited' ? 'ended' : 'running', exitCode: att.info.exit_code };
+          if (!s || !mine(s)) return s;
+          if (s.state === 'ended') return { ...s, info: attached };
+          return { ...s, info: attached, state: attached.status === 'exited' ? 'ended' : 'running', exitCode: attached.exit_code };
         });
         // The window may have changed size while connecting.
         const now = optsRef.current;
@@ -376,102 +322,171 @@ export function useTerminals(opts: TerminalsOptions) {
         return false;
       }
     },
-    [core, hide, scheduleDraw, setShownBoth],
+    [core, hide, isShown, linkFor, scheduleDraw, setShownBoth],
   );
 
-  /** Starts a new terminal in the folder the app was started from and shows it. */
-  const create = useCallback(async (): Promise<boolean> => {
-    if (!core) {
-      optsRef.current.onMessage(coreMissingMessage(), 'error');
-      return false;
-    }
-    try {
-      const ch = await connect(true);
-      const { cols, rows } = optsRef.current;
-      const info = await ch.start({ cols, rows, cwd: process.cwd() });
-      await refreshList(ch);
-      return await show(info.id);
-    } catch (err) {
-      optsRef.current.onMessage((err as Error).message, 'error');
-      return false;
-    }
-  }, [connect, core, refreshList, show]);
+  /** Reads the list of machines again and keeps a link to each. */
+  const loadMachines = useCallback((): Promise<void> => {
+    if (!core) return Promise.resolve();
+    if (machinesBusy.current) return machinesBusy.current;
+    machinesRead.current = Date.now();
+    const busy = listMachines(core)
+      .then((names) => {
+        // Unreadable for now: keep what is known.
+        if (!names) return;
+        const map = links.current;
+        let changed = false;
+        for (const [key, link] of [...map]) {
+          if (!key || names.includes(key)) continue;
+          link.close();
+          map.delete(key);
+          noted.current.delete(key);
+          waitingNoted.current.delete(key);
+          changed = true;
+          if (shownRef.current?.machine === key) {
+            hide();
+            optsRef.current.onMessage(`The machine ${key} was removed.`, 'info');
+          }
+        }
+        for (const name of names) {
+          if (map.has(name)) continue;
+          const link = new CoreLink(core, name, onLinkChange);
+          map.set(name, link);
+          changed = true;
+          link.refresh();
+        }
+        if (changed) setLinksVersion((v) => v + 1);
+      })
+      .finally(() => {
+        machinesBusy.current = null;
+      });
+    machinesBusy.current = busy;
+    return busy;
+  }, [core, hide, onLinkChange]);
+
+  /** Looks for terminals again, on this computer and every machine, without starting a server. */
+  const refresh = useCallback(() => {
+    for (const link of links.current.values()) link.refresh();
+    if (Date.now() - machinesRead.current >= MACHINES_AGAIN_MS) void loadMachines();
+  }, [loadMachines]);
+
+  /**
+   * Starts a new terminal and shows it: here in the folder the app was started
+   * from, on a machine in its home folder.
+   */
+  const create = useCallback(
+    async (machine?: string): Promise<boolean> => {
+      if (!core) {
+        optsRef.current.onMessage(coreMissingMessage(), 'error');
+        return false;
+      }
+      // The machine may have been added since the list was read.
+      if (machine && !linkFor(machine)) await loadMachines();
+      const link = linkFor(machine);
+      if (!link) {
+        optsRef.current.onMessage(`There is no machine named ${machine}. Add one with: panallel-core machine add user@host`, 'error');
+        return false;
+      }
+      try {
+        if (machine && !link.open) optsRef.current.onMessage(`Connecting to ${machine}…`, 'info');
+        const ch = await link.connect(true);
+        const { cols, rows } = optsRef.current;
+        const info = await ch.start(machine ? { cols, rows } : { cols, rows, cwd: process.cwd() });
+        await link.readList();
+        return await show({ machine, id: info.id });
+      } catch (err) {
+        const why = machine && link.state === 'unreachable' ? `Could not reach ${machine}: ${link.error}` : (err as Error).message;
+        optsRef.current.onMessage(why, 'error');
+        return false;
+      }
+    },
+    [core, linkFor, loadMachines, show],
+  );
 
   /** Runs a terminal that came back after a restart: its program again, or a shell in its folder. */
   const resume = useCallback(
-    async (id: string, shell: boolean) => {
+    async (ref: TermRef, shell: boolean) => {
       if (resuming.current) return;
+      const link = linkFor(ref.machine);
+      if (!link) return;
       resuming.current = true;
       try {
-        const ch = await connect(false);
+        const ch = await link.connect(false);
         try {
-          await ch.resume(id, shell);
+          await ch.resume(ref.id, shell);
         } catch (err) {
           // Already resumed from somewhere else: show it running.
           if ((err as CoreError).code !== CoreErrorCode.notWaiting) throw err;
         }
-        await refreshList(ch);
-        if (shownRef.current?.id === id) await show(id);
+        await link.readList();
+        if (isShown(ref)) await show(ref);
       } catch (err) {
         optsRef.current.onMessage((err as Error).message, 'error');
       } finally {
         resuming.current = false;
       }
     },
-    [connect, refreshList, show],
+    [isShown, linkFor, show],
   );
 
   /** Ends a terminal's program and removes it. */
   const close = useCallback(
-    async (id: string) => {
+    async (ref: TermRef) => {
+      const link = linkFor(ref.machine);
+      if (!link) return;
       try {
-        const ch = await connect(false);
-        if (shownRef.current?.id === id) hide();
-        await ch.kill(id);
-        await refreshList(ch);
+        const ch = await link.connect(false);
+        if (isShown(ref)) hide();
+        await ch.kill(ref.id);
+        await link.readList();
         optsRef.current.onMessage('Terminal closed.', 'ok');
       } catch (err) {
         optsRef.current.onMessage((err as Error).message, 'error');
       }
     },
-    [connect, hide, refreshList],
+    [hide, isShown, linkFor],
   );
 
-  // Look for terminals at start, without starting the server.
+  // Look for terminals and machines at start, without starting a server.
   useEffect(() => {
     refresh();
   }, [refresh]);
 
-  // Keep the list fresh: terminals can be started and ended elsewhere.
+  // Keep the lists fresh: terminals can be started and ended elsewhere, and machines added.
   useEffect(() => {
     const timer = setInterval(() => {
-      const ch = chanRef.current;
-      if (!ch?.open) return;
-      if (!eventsRef.current?.open) void openEvents();
-      if (!eventsRef.current?.open || Date.now() - lastRead.current >= EVENTS_POLL_MS) void refreshList(ch);
+      for (const link of links.current.values()) link.tick();
+      if (Date.now() - machinesRead.current >= MACHINES_MS) void loadMachines();
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [openEvents, refreshList]);
+  }, [loadMachines]);
+
+  const groups = useMemo<TermGroup[]>(
+    () => [...links.current.values()].map((l) => ({ machine: l.machine, state: l.state, error: l.error, terminals: l.terminals })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [linksVersion],
+  );
+  const list = useMemo(() => groups.flatMap((g) => g.terminals), [groups]);
 
   // A terminal on screen that is no longer listed was closed elsewhere.
   useEffect(() => {
     const s = shownRef.current;
-    if (!s || s.state === 'connecting' || !chanRef.current?.open) return;
-    if (!list.some((t) => t.id === s.id)) {
+    if (!s || s.state === 'connecting' || !linkFor(s.machine)?.open) return;
+    if (!findTerm(s)) {
       hide();
-      optsRef.current.onMessage('The terminal was closed.', 'info');
+      optsRef.current.onMessage(`The terminal${here(s.machine)} was closed.`, 'info');
     }
-  }, [hide, list]);
+  }, [findTerm, hide, linkFor, groups]);
 
   // A terminal on screen that started or stopped waiting elsewhere is shown again as it is now.
   useEffect(() => {
     const s = shownRef.current;
     if (!s || s.state === 'connecting') return;
-    const t = list.find((x) => x.id === s.id);
+    const t = findTerm(s);
     if (!t) return;
     const stale = s.state === 'waiting' ? !t.waiting : t.waiting && (s.state === 'ended' || s.state === 'lost');
-    if (stale) void show(s.id);
-  }, [list, show]);
+    if (stale) void show(s);
+  }, [findTerm, groups, show]);
 
   // Follow the size of the area: the screen at once, the program a moment later.
   useEffect(() => {
@@ -492,8 +507,8 @@ export function useTerminals(opts: TerminalsOptions) {
       const shownNow = shownRef.current;
       if (shownNow?.state === 'waiting') {
         // Only a key on its own starts something, never one inside pasted text.
-        if (s === '\r' || s === '\n') void resume(shownNow.id, false);
-        else if (s === 's' || s === 'S') void resume(shownNow.id, true);
+        if (s === '\r' || s === '\n') void resume(shownNow, false);
+        else if (s === 's' || s === 'S') void resume(shownNow, true);
         if (leave >= 0) optsRef.current.onLeave();
         return;
       }
@@ -602,8 +617,7 @@ export function useTerminals(opts: TerminalsOptions) {
       clearTimeout(drawTimer.current);
       clearTimeout(resizeTimer.current);
       attRef.current?.detach();
-      eventsRef.current?.close();
-      chanRef.current?.close();
+      for (const link of links.current.values()) link.close();
       screenRef.current?.dispose();
       historyRef.current?.dispose();
     },
@@ -618,6 +632,9 @@ export function useTerminals(opts: TerminalsOptions) {
 
   return {
     available: Boolean(core),
+    /** This computer's terminals first, then each machine's. */
+    groups,
+    /** Every terminal, of every machine. */
     list,
     shown,
     lines,
