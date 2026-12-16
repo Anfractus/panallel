@@ -6,7 +6,9 @@
 // Tests write terminals with `waiting: true` into the file to stand for ones
 // that came back after a restart; `terminal.resume` runs them again.
 // Machines are listed in machines.json; `--on <machine>` keeps that machine's
-// terminals in a folder of its own, and one marked `unreachable` fails like ssh.
+// terminals in a folder of its own, and one marked `unreachable` fails like ssh;
+// one marked `noMux` stands for a panallel-core from before `connect --mux`.
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -19,6 +21,7 @@ if (args[0] === 'machine' && args[1] === 'ls' && args[2] === '--json') {
   process.exit(0);
 }
 let dir = home;
+let machine;
 if (args[0] === '--on') {
   const m = machines.find((x) => x.name === args[1]);
   if (!m) {
@@ -29,17 +32,24 @@ if (args[0] === '--on') {
     process.stderr.write(`ssh: connect to host ${m.destination} port 22: Connection timed out\n`);
     process.exit(255);
   }
+  if (m.noMux && args.includes('--mux')) {
+    process.stderr.write("error: unexpected argument '--mux' found\n");
+    process.exit(2);
+  }
+  machine = m.name;
   dir = path.join(home, `on-${m.name}`);
   fs.mkdirSync(dir, { recursive: true });
   args = args.slice(2);
 }
+// `connect --mux` carries several connections: each one is a run of this stand-in.
+const mux = args[0] === 'connect' && args.includes('--mux');
 if (args[0] !== 'connect') {
   process.stderr.write('panallel-core: mock knows only `connect` and `machine ls --json`\n');
   process.exit(2);
 }
 const running = path.join(dir, 'running');
 const stateFile = path.join(dir, 'terminals.json');
-if (!fs.existsSync(running)) {
+if (!mux && !fs.existsSync(running)) {
   if (args.includes('--no-start')) {
     process.stderr.write('panallel-core: the panallel-core server is not running\n');
     process.exit(3);
@@ -164,7 +174,8 @@ function onFrame(kind, payload) {
   }
 }
 
-process.stdin.on('data', (chunk) => {
+if (mux) serveMux();
+else process.stdin.on('data', (chunk) => {
   buf = Buffer.concat([buf, chunk]);
   for (;;) {
     if (attached) {
@@ -184,4 +195,47 @@ process.stdin.on('data', (chunk) => {
     if (line.trim()) handle(JSON.parse(line));
   }
 });
-process.stdin.on('end', () => process.exit(0));
+if (!mux) process.stdin.on('end', () => process.exit(0));
+
+// Frames: kind u8, stream u32 LE, length u32 LE, payload. OPEN 1, DATA 2, CLOSE 3.
+function serveMux() {
+  const children = new Map();
+  let input = Buffer.alloc(0);
+  const out = (kind, stream, payload = Buffer.alloc(0)) => {
+    const b = Buffer.alloc(9 + payload.length);
+    b[0] = kind;
+    b.writeUInt32LE(stream, 1);
+    b.writeUInt32LE(payload.length, 5);
+    payload.copy(b, 9);
+    process.stdout.write(b);
+  };
+  const on = machine ? ['--on', machine] : [];
+  process.stdin.on('data', (chunk) => {
+    input = Buffer.concat([input, chunk]);
+    while (input.length >= 9) {
+      const len = input.readUInt32LE(5);
+      if (input.length < 9 + len) break;
+      const kind = input[0];
+      const stream = input.readUInt32LE(1);
+      const payload = input.subarray(9, 9 + len);
+      input = input.subarray(9 + len);
+      if (kind === 1) {
+        const { start } = JSON.parse(payload.toString('utf8') || '{}');
+        const child = spawn(process.execPath, [process.argv[1], ...on, 'connect', ...(start ? [] : ['--no-start'])], { stdio: ['pipe', 'pipe', 'ignore'] });
+        children.set(stream, child);
+        child.stdout.on('data', (d) => out(2, stream, d));
+        child.stdin.on('error', () => undefined);
+        child.on('close', (code) => {
+          children.delete(stream);
+          const why = code === 3 ? { error: 'not-running', message: 'the panallel-core server is not running' } : undefined;
+          out(3, stream, why ? Buffer.from(JSON.stringify(why)) : undefined);
+        });
+      } else if (kind === 2) children.get(stream)?.stdin.write(payload);
+      else if (kind === 3) children.get(stream)?.stdin.end();
+    }
+  });
+  process.stdin.on('end', () => {
+    for (const child of children.values()) child.kill();
+    process.exit(0);
+  });
+}

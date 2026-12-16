@@ -276,7 +276,7 @@ export function useTerminals(opts: TerminalsOptions) {
       setShownBoth({ id, machine, info, state: 'connecting' });
       const mine = (s: ShownTerminal | null) => Boolean(s && s.id === id && s.machine === machine);
       try {
-        const att = await Attachment.open(link.cmd, id, { cols, rows }, {
+        const att = await Attachment.open(link.target(), id, { cols, rows }, {
           onData: (data) => {
             if (screenRef.current === screen) screen.write(data, scheduleDraw);
           },

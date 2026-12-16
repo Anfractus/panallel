@@ -1,6 +1,7 @@
 // A client for panallel-core, the program that runs and keeps terminals.
-// Each connection runs `panallel-core connect`, which checks that the server
-// belongs to this user and relays bytes over standard input and output.
+// Each connection runs `panallel-core connect`, or is carried by one shared
+// `panallel-core connect --mux`; either checks that the server belongs to this
+// user and relays bytes over standard input and output.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -81,8 +82,8 @@ export interface CoreCommand {
 export class CoreError extends Error {
   constructor(
     message: string,
-    /** A JSON-RPC error code, or `not-running` / `closed` / `spawn`. */
-    readonly code?: number | 'not-running' | 'closed' | 'spawn',
+    /** A JSON-RPC error code, or `not-running` / `closed` / `spawn` / `unsupported` (no `--mux`). */
+    readonly code?: number | 'not-running' | 'closed' | 'spawn' | 'unsupported',
   ) {
     super(message);
     this.name = 'CoreError';
@@ -155,27 +156,133 @@ export function parseFrames(buf: Buffer): { frames: { kind: number; payload: Buf
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void };
 
-/** One `panallel-core connect` process: JSON-RPC lines, and after an attach, frames. */
-class Connection {
-  protected child: ChildProcessWithoutNullStreams;
-  private buf: Buffer = Buffer.alloc(0);
-  private nextId = 1;
-  private pending = new Map<number, Pending>();
+/** Bytes to and from one server connection. */
+interface Transport {
+  write(bytes: Buffer): void;
+  /** Ends the connection politely; it reports its close when it is gone. */
+  end(): void;
+  /** Ends the connection now. */
+  kill(): void;
+  onData(fn: (chunk: Buffer) => void): void;
+  /** Called once, with the reason. */
+  onClose(fn: (err: CoreError) => void): void;
+}
+
+/** How long a connection may linger after it was asked to end. */
+const LINGER_MS = 2000;
+
+/** The reason a `panallel-core` process ended, from its exit code and last line of errors. */
+function exitError(code: number | null, stderr: string): CoreError {
+  if (code === 3) return new CoreError('The panallel-core server is not running.', 'not-running');
+  const why = stderr.trim().split('\n').pop()?.trim().replace(/^panallel-core:\s*/, '');
+  return new CoreError(why ? `panallel-core: ${why}` : 'The connection to panallel-core was closed.', 'closed');
+}
+
+function spawnCore(cmd: CoreCommand, args: string[]): ChildProcessWithoutNullStreams {
+  return spawn(cmd.file, [...(cmd.args ?? []), ...args], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, cwd: os.homedir() });
+}
+
+/** A connection of its own: one `panallel-core connect` process. */
+class ProcessTransport implements Transport {
+  private child: ChildProcessWithoutNullStreams;
   private stderr = '';
+  private dataFn: ((chunk: Buffer) => void) | undefined;
+  private closeFn: ((err: CoreError) => void) | undefined;
+  private closed: CoreError | undefined;
+  private ended = false;
+
+  constructor(cmd: CoreCommand, start: boolean) {
+    this.child = spawnCore(cmd, ['connect', ...(start ? [] : ['--no-start'])]);
+    this.child.stdout.on('data', (chunk: Buffer) => this.dataFn?.(chunk));
+    this.child.stderr.on('data', (chunk: Buffer) => {
+      if (this.stderr.length < 2000) this.stderr += chunk.toString('utf8');
+    });
+    this.child.stdin.on('error', () => undefined);
+    this.child.on('error', (err: NodeJS.ErrnoException) =>
+      this.finish(new CoreError(err.code === 'ENOENT' ? 'panallel-core could not be started: the file was not found.' : `panallel-core could not be started (${err.code ?? 'error'}).`, 'spawn')),
+    );
+    this.child.on('close', (code) => this.finish(exitError(code, this.stderr)));
+  }
+
+  write(bytes: Buffer): void {
+    if (!this.closed && !this.ended) this.child.stdin.write(bytes);
+  }
+
+  end(): void {
+    if (this.ended) return;
+    this.ended = true;
+    this.child.stdin.end();
+    const timer = setTimeout(() => this.child.kill(), LINGER_MS);
+    timer.unref();
+    this.child.once('close', () => clearTimeout(timer));
+  }
+
+  kill(): void {
+    this.child.kill();
+  }
+
+  onData(fn: (chunk: Buffer) => void): void {
+    this.dataFn = fn;
+  }
+
+  onClose(fn: (err: CoreError) => void): void {
+    if (this.closed) queueMicrotask(() => fn(this.closed!));
+    else this.closeFn = fn;
+  }
+
+  private finish(err: CoreError): void {
+    if (this.closed) return;
+    this.closed = err;
+    this.closeFn?.(err);
+  }
+}
+
+// Frames of `connect --mux`: kind u8, stream u32 little-endian, length u32 little-endian, payload.
+export const MuxFrame = { open: 1, data: 2, close: 3 } as const;
+const MUX_HEADER = 9;
+/** The largest payload panallel-core accepts in one frame; longer writes are split. */
+const MUX_CHUNK = 64 * 1024;
+
+export function encodeMuxFrame(kind: number, stream: number, payload: Uint8Array = new Uint8Array()): Buffer {
+  const out = Buffer.allocUnsafe(MUX_HEADER + payload.length);
+  out[0] = kind;
+  out.writeUInt32LE(stream, 1);
+  out.writeUInt32LE(payload.length, 5);
+  out.set(payload, MUX_HEADER);
+  return out;
+}
+
+/** Splits a byte stream into mux frames. Returns the frames found and the bytes left over. */
+export function parseMuxFrames(buf: Buffer): { frames: { kind: number; stream: number; payload: Buffer }[]; rest: Buffer } {
+  const frames: { kind: number; stream: number; payload: Buffer }[] = [];
+  let at = 0;
+  while (buf.length - at >= MUX_HEADER) {
+    const len = buf.readUInt32LE(at + 5);
+    if (len > MAX_PAYLOAD) throw new CoreError('panallel-core sent a frame that is too large.', 'closed');
+    if (buf.length - at - MUX_HEADER < len) break;
+    frames.push({ kind: buf[at]!, stream: buf.readUInt32LE(at + 1), payload: buf.subarray(at + MUX_HEADER, at + MUX_HEADER + len) });
+    at += MUX_HEADER + len;
+  }
+  return { frames, rest: buf.subarray(at) };
+}
+
+/**
+ * One `panallel-core connect --mux` process that carries many connections at
+ * once. For a machine, that is one SSH connection for all of them.
+ */
+export class Mux {
+  private child: ChildProcessWithoutNullStreams;
+  private buf: Buffer = Buffer.alloc(0);
+  private stderr = '';
+  private nextStream = 1;
+  private streams = new Map<number, MuxStream>();
   private closeFns = new Set<() => void>();
-  private framesFn: ((kind: number, payload: Buffer) => void) | undefined;
-  /** Receives event notifications. */
-  protected eventFn: ((params: unknown) => void) | undefined;
-  /** The request whose reply is the last JSON message; frames follow it. */
-  private framesId: number | undefined;
-  private inFrames = false;
   private ended = false;
   /** Set once the process is gone. */
   closedError: CoreError | undefined;
 
-  constructor(cmd: CoreCommand, start: boolean) {
-    const args = [...(cmd.args ?? []), 'connect', ...(start ? [] : ['--no-start'])];
-    this.child = spawn(cmd.file, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, cwd: os.homedir() });
+  constructor(readonly cmd: CoreCommand) {
+    this.child = spawnCore(cmd, ['connect', '--mux']);
     this.child.stdout.on('data', (chunk: Buffer) => this.onData(chunk));
     this.child.stderr.on('data', (chunk: Buffer) => {
       if (this.stderr.length < 2000) this.stderr += chunk.toString('utf8');
@@ -185,10 +292,185 @@ class Connection {
       this.finish(new CoreError(err.code === 'ENOENT' ? 'panallel-core could not be started: the file was not found.' : `panallel-core could not be started (${err.code ?? 'error'}).`, 'spawn')),
     );
     this.child.on('close', (code) => {
-      if (code === 3) return this.finish(new CoreError('The panallel-core server is not running.', 'not-running'));
-      const why = this.stderr.trim().split('\n').pop()?.replace(/^panallel-core:\s*/, '');
-      this.finish(new CoreError(why ? `panallel-core: ${why}` : 'The connection to panallel-core was closed.', 'closed'));
+      // A panallel-core from before `--mux` does not know the option.
+      if (code === 2 && this.stderr.includes('--mux')) return this.finish(new CoreError('This panallel-core cannot carry several connections at once.', 'unsupported'));
+      this.finish(exitError(code, this.stderr));
     });
+  }
+
+  get open(): boolean {
+    return !this.closedError && !this.ended;
+  }
+
+  /** Called once the process is gone. */
+  onClose(fn: () => void): () => void {
+    if (this.closedError) queueMicrotask(fn);
+    else this.closeFns.add(fn);
+    return () => this.closeFns.delete(fn);
+  }
+
+  /** A new connection to the server; `start` starts the server when it is not running. */
+  stream(start: boolean): Transport {
+    const id = this.nextStream++;
+    const stream = new MuxStream(this, id);
+    if (!this.open) {
+      stream.closed(this.closedError ?? new CoreError('The connection to panallel-core was closed.', 'closed'));
+      return stream;
+    }
+    this.streams.set(id, stream);
+    this.send(encodeMuxFrame(MuxFrame.open, id, Buffer.from(JSON.stringify({ start }))));
+    return stream;
+  }
+
+  /** @internal */
+  send(bytes: Buffer): void {
+    if (this.open) this.child.stdin.write(bytes);
+  }
+
+  /** @internal */
+  forget(id: number): void {
+    this.streams.delete(id);
+  }
+
+  /** Ends every connection and the process. */
+  close(): void {
+    if (this.ended) return;
+    this.ended = true;
+    this.child.stdin.end();
+    const timer = setTimeout(() => this.child.kill(), LINGER_MS);
+    timer.unref();
+    this.child.once('close', () => clearTimeout(timer));
+  }
+
+  private onData(chunk: Buffer): void {
+    this.buf = this.buf.length ? Buffer.concat([this.buf, chunk]) : chunk;
+    let frames;
+    try {
+      ({ frames, rest: this.buf } = parseMuxFrames(this.buf));
+    } catch (err) {
+      this.finish(err as CoreError);
+      this.child.kill();
+      return;
+    }
+    for (const f of frames) {
+      const stream = this.streams.get(f.stream);
+      if (!stream) continue;
+      if (f.kind === MuxFrame.data) stream.data(f.payload);
+      else if (f.kind === MuxFrame.close) {
+        this.streams.delete(f.stream);
+        stream.closed(closeError(f.payload));
+      }
+    }
+  }
+
+  private finish(err: CoreError): void {
+    if (this.closedError) return;
+    this.closedError = err;
+    const streams = [...this.streams.values()];
+    this.streams.clear();
+    for (const s of streams) s.closed(err);
+    for (const fn of this.closeFns) fn();
+    this.closeFns.clear();
+  }
+}
+
+/** Why panallel-core closed a stream, from its CLOSE frame. */
+function closeError(payload: Buffer): CoreError {
+  let reason: { error?: unknown; message?: unknown } = {};
+  try {
+    if (payload.length) reason = JSON.parse(payload.toString('utf8'));
+  } catch {
+    // no reason given
+  }
+  if (reason.error === 'not-running') return new CoreError('The panallel-core server is not running.', 'not-running');
+  if (typeof reason.message === 'string' && reason.message) return new CoreError(`panallel-core: ${reason.message}`, 'closed');
+  return new CoreError('The connection to panallel-core was closed.', 'closed');
+}
+
+/** One connection carried by a Mux. */
+class MuxStream implements Transport {
+  private dataFn: ((chunk: Buffer) => void) | undefined;
+  private closeFn: ((err: CoreError) => void) | undefined;
+  private done: CoreError | undefined;
+  private ended = false;
+
+  constructor(
+    private readonly mux: Mux,
+    private readonly id: number,
+  ) {}
+
+  write(bytes: Buffer): void {
+    if (this.done || this.ended) return;
+    for (let at = 0; at < bytes.length; at += MUX_CHUNK) this.mux.send(encodeMuxFrame(MuxFrame.data, this.id, bytes.subarray(at, at + MUX_CHUNK)));
+  }
+
+  end(): void {
+    if (this.done || this.ended) return;
+    this.ended = true;
+    this.mux.send(encodeMuxFrame(MuxFrame.close, this.id));
+    // panallel-core closes it back; don't wait for that forever.
+    const timer = setTimeout(() => this.kill(), LINGER_MS);
+    timer.unref();
+  }
+
+  kill(): void {
+    if (this.done) return;
+    if (!this.ended) this.mux.send(encodeMuxFrame(MuxFrame.close, this.id));
+    this.ended = true;
+    this.mux.forget(this.id);
+    this.closed(new CoreError('The connection to panallel-core was closed.', 'closed'));
+  }
+
+  onData(fn: (chunk: Buffer) => void): void {
+    this.dataFn = fn;
+  }
+
+  onClose(fn: (err: CoreError) => void): void {
+    if (this.done) queueMicrotask(() => fn(this.done!));
+    else this.closeFn = fn;
+  }
+
+  /** @internal */
+  data(chunk: Buffer): void {
+    if (!this.done) this.dataFn?.(chunk);
+  }
+
+  /** @internal */
+  closed(err: CoreError): void {
+    if (this.done) return;
+    this.done = err;
+    this.closeFn?.(err);
+  }
+}
+
+/** Where connections go: a process of their own each, or a shared Mux. */
+export type CoreTarget = CoreCommand | Mux;
+
+function openTransport(target: CoreTarget, start: boolean): Transport {
+  return target instanceof Mux ? target.stream(start) : new ProcessTransport(target, start);
+}
+
+/** One connection to the server: JSON-RPC lines, and after an attach, frames. */
+class Connection {
+  private transport: Transport;
+  private buf: Buffer = Buffer.alloc(0);
+  private nextId = 1;
+  private pending = new Map<number, Pending>();
+  private closeFns = new Set<() => void>();
+  private framesFn: ((kind: number, payload: Buffer) => void) | undefined;
+  /** Receives event notifications. */
+  protected eventFn: ((params: unknown) => void) | undefined;
+  /** The request whose reply is the last JSON message; frames follow it. */
+  private framesId: number | undefined;
+  private inFrames = false;
+  private ended = false;
+  /** Set once the connection is gone. */
+  closedError: CoreError | undefined;
+
+  constructor(target: CoreTarget, start: boolean) {
+    this.transport = openTransport(target, start);
+    this.transport.onData((chunk) => this.onData(chunk));
+    this.transport.onClose((err) => this.finish(err));
   }
 
   get open(): boolean {
@@ -220,17 +502,14 @@ class Connection {
 
   protected send(bytes: Buffer): void {
     if (this.closedError || this.ended) return;
-    this.child.stdin.write(bytes);
+    this.transport.write(bytes);
   }
 
-  /** Ends the connection: closes standard input, and stops the process if it lingers. */
+  /** Ends the connection, and cuts it if it lingers. */
   close(): void {
     if (this.ended) return;
     this.ended = true;
-    this.child.stdin.end();
-    const timer = setTimeout(() => this.child.kill(), 2000);
-    timer.unref();
-    this.child.once('close', () => clearTimeout(timer));
+    this.transport.end();
   }
 
   private onData(chunk: Buffer): void {
@@ -239,7 +518,7 @@ class Connection {
       this.drain();
     } catch (err) {
       this.finish(err instanceof CoreError ? err : new CoreError('panallel-core sent something unreadable.', 'closed'));
-      this.child.kill();
+      this.transport.kill();
     }
   }
 
@@ -297,8 +576,8 @@ class Connection {
 /** A connection for requests: list, start and stop terminals. */
 export class CoreChannel extends Connection {
   /** Connects, starting the server first when `start` is set. */
-  static async open(cmd: CoreCommand, opts: { start: boolean }): Promise<CoreChannel> {
-    const ch = new CoreChannel(cmd, opts.start);
+  static async open(target: CoreTarget, opts: { start: boolean }): Promise<CoreChannel> {
+    const ch = new CoreChannel(target, opts.start);
     try {
       await ch.hello();
     } catch (err) {
@@ -329,8 +608,8 @@ export class CoreChannel extends Connection {
 /** A connection that hears about terminals as they start, change, end and go away. */
 export class EventStream extends Connection {
   /** Subscribes, without starting the server. Fails on a panallel-core too old to send events. */
-  static async open(cmd: CoreCommand, onEvent: (event: CoreEvent) => void): Promise<EventStream> {
-    const stream = new EventStream(cmd, false);
+  static async open(target: CoreTarget, onEvent: (event: CoreEvent) => void): Promise<EventStream> {
+    const stream = new EventStream(target, false);
     try {
       await stream.hello();
       stream.eventFn = (params) => {
@@ -356,8 +635,8 @@ export interface AttachHandlers {
 export class Attachment extends Connection {
   info!: TerminalInfo;
 
-  static async open(cmd: CoreCommand, id: string, size: { cols: number; rows: number }, handlers: AttachHandlers): Promise<Attachment> {
-    const att = new Attachment(cmd, true);
+  static async open(target: CoreTarget, id: string, size: { cols: number; rows: number }, handlers: AttachHandlers): Promise<Attachment> {
+    const att = new Attachment(target, true);
     try {
       await att.hello();
       att.info = await att.requestThenFrames<TerminalInfo>('terminal.attach', { id, cols: size.cols, rows: size.rows }, (kind, payload) => {

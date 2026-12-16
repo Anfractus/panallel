@@ -12,6 +12,7 @@ import {
   Attachment,
   CoreChannel,
   EventStream,
+  Mux,
   encodeFrame,
   findCore,
   parseFrames,
@@ -326,18 +327,25 @@ test('Machines are listed, and each has its own terminals', async () => {
   const machines = [
     { name: 'vps', destination: 'me@vps.example' },
     { name: 'down', destination: 'down.example', unreachable: true },
+    // A panallel-core from before it could carry several connections at once.
+    { name: 'old', destination: 'old.example', noMux: true },
     // Never passed on: it would read as an option.
     { name: '-oProxyCommand=x', destination: 'x' },
   ];
   fs.writeFileSync(path.join(dir, 'machines.json'), JSON.stringify(machines));
-  assert.deepEqual(await listMachines(MOCK), ['vps', 'down']);
+  assert.deepEqual(await listMachines(MOCK), ['vps', 'down', 'old']);
 
   let changes = 0;
   const local = new CoreLink(MOCK, undefined, () => changes++);
   const vps = new CoreLink(MOCK, 'vps', () => changes++);
   const down = new CoreLink(MOCK, 'down', () => changes++);
+  const old = new CoreLink(MOCK, 'old', () => changes++);
   try {
     assert.deepEqual(vps.cmd.args.slice(-2), ['--on', 'vps']);
+    // A machine's connections share one; this computer's each have their own.
+    assert.ok(vps.target() instanceof Mux);
+    assert.equal(vps.target(), vps.target());
+    assert.equal(local.target(), local.cmd);
     // No server there yet is not an error; a machine that cannot be reached is.
     await assert.rejects(vps.connect(false), (err) => err.code === 'not-running');
     assert.equal(vps.state, 'stopped');
@@ -369,12 +377,13 @@ test('Machines are listed, and each has its own terminals', async () => {
 
     // Typing reaches the terminal on the machine.
     let out = '';
-    const att = await Attachment.open(vps.cmd, t.id, { cols: 40, rows: 10 }, { onData: (d) => (out += d.toString('utf8')), onExit() {} });
+    const att = await Attachment.open(vps.target(), t.id, { cols: 40, rows: 10 }, { onData: (d) => (out += d.toString('utf8')), onExit() {} });
     att.write('hi\r');
     await until(() => out.includes('you typed: hi'), 'the echo on the machine');
     att.detach();
 
     // A terminal started there from elsewhere shows up as it happens.
+    // (Its own SSH connection, as another app would have.)
     const other = await CoreChannel.open(vps.cmd, { start: false });
     const t2 = await other.start({ cols: 40, rows: 10 });
     await until(() => vps.terminals.some((x) => x.id === t2.id), 'the event from the machine');
@@ -383,12 +392,60 @@ test('Machines are listed, and each has its own terminals', async () => {
       local.terminals.map((x) => x.id),
       [lt.id],
     );
+
+    // An older panallel-core on the machine: one connection each, as before.
+    const oc = await old.connect(true);
+    await oc.start({ cols: 40, rows: 10 });
+    await old.readList();
+    assert.equal(old.terminals.length, 1);
+    assert.equal(old.target(), old.cmd);
   } finally {
     local.close();
     vps.close();
     down.close();
+    old.close();
   }
   await assert.rejects(vps.connect(false), /removed/);
+});
+
+test('One process carries many connections', async () => {
+  process.env.MOCK_CORE_STATE = tempDir('panallel-mock-core-');
+  const mux = new Mux(MOCK);
+  try {
+    await assert.rejects(CoreChannel.open(mux, { start: false }), (err) => err.code === 'not-running');
+    const ch = await CoreChannel.open(mux, { start: true });
+    const events = [];
+    const stream = await EventStream.open(mux, (e) => events.push(e));
+    const t = await ch.start({ cols: 40, rows: 10 });
+    await until(() => events.some((e) => e.event === 'terminal.started' && e.terminal.id === t.id), 'the started event');
+
+    let out = '';
+    const att = await Attachment.open(mux, t.id, { cols: 40, rows: 10 }, { onData: (d) => (out += d.toString('utf8')), onExit() {} });
+    // Longer than one frame.
+    const long = 'x'.repeat(70000);
+    att.write(long + '\r');
+    await until(() => out.includes('you typed: ' + long), 'a long line');
+
+    // Ending one connection leaves the others.
+    let detached = false;
+    att.onClose(() => (detached = true));
+    att.detach();
+    await until(() => detached, 'the detach');
+    assert.deepEqual(
+      (await ch.list()).map((x) => x.id),
+      [t.id],
+    );
+
+    // Ending the process ends them all.
+    let ended = 0;
+    ch.onClose(() => ended++);
+    stream.onClose(() => ended++);
+    mux.close();
+    await until(() => ended === 2 && !mux.open, 'every connection to end');
+    await assert.rejects(CoreChannel.open(mux, { start: true }), (err) => err.code === 'closed');
+  } finally {
+    mux.close();
+  }
 });
 
 const real = process.env.PANALLEL_CORE ? findCore() : undefined;
@@ -442,6 +499,41 @@ test('The real panallel-core runs a program in a terminal', { skip: real ? false
     stream.close();
   } finally {
     ch.close();
+    stopAll(real);
+    if (saved === undefined) delete process.env.PANALLEL_CORE_HOME;
+    else process.env.PANALLEL_CORE_HOME = saved;
+  }
+});
+
+test('The real panallel-core carries many connections over one', { skip: real ? false : 'set PANALLEL_CORE to run it' }, async () => {
+  const home = tempDir('panallel-core-home-');
+  const saved = process.env.PANALLEL_CORE_HOME;
+  process.env.PANALLEL_CORE_HOME = home;
+  const mux = new Mux(real);
+  try {
+    await assert.rejects(CoreChannel.open(mux, { start: false }), (err) => err.code === 'not-running');
+    const ch = await CoreChannel.open(mux, { start: true });
+    const events = [];
+    const stream = await EventStream.open(mux, (e) => events.push(e));
+    const echo = "process.stdin.on('data', (d) => process.stdout.write('got:' + d.toString().trim() + '\\n'))";
+    const t = await ch.start({ argv: [process.execPath, '-e', echo], cols: 60, rows: 10, cwd: os.homedir() });
+    await until(() => events.some((e) => e.event === 'terminal.started' && e.terminal.id === t.id), 'the started event', 20000);
+    const screen = new TermScreen(60, 10);
+    const att = await Attachment.open(mux, t.id, { cols: 60, rows: 10 }, { onData: (d) => screen.write(d), onExit() {} });
+    await new Promise((r) => setTimeout(r, 500));
+    att.write('ping\r');
+    await until(() => screen.render(false).map(strip).join('\n').includes('got:ping'), 'the echo from the program', 20000);
+    att.detach();
+    screen.dispose();
+    await ch.kill(t.id);
+    await until(() => events.some((e) => e.event === 'terminal.removed' && e.id === t.id), 'the removed event', 20000);
+    let ended = 0;
+    ch.onClose(() => ended++);
+    stream.onClose(() => ended++);
+    mux.close();
+    await until(() => ended === 2, 'every connection to end');
+  } finally {
+    mux.close();
     stopAll(real);
     if (saved === undefined) delete process.env.PANALLEL_CORE_HOME;
     else process.env.PANALLEL_CORE_HOME = saved;

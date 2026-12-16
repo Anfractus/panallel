@@ -3,7 +3,7 @@
 // connection for requests, hears about changes, and keeps the list of terminals.
 import { execFile } from 'node:child_process';
 import os from 'node:os';
-import { CoreChannel, CoreError, EventStream, type CoreCommand, type CoreEvent, type TerminalInfo } from './core.js';
+import { CoreChannel, CoreError, EventStream, Mux, type CoreCommand, type CoreEvent, type CoreTarget, type TerminalInfo } from './core.js';
 
 /** A terminal and the machine it runs on. */
 export interface Term extends TerminalInfo {
@@ -41,7 +41,7 @@ const REMOTE_RETRY_MS = 30000;
 const REMOTE_LOST_MS = 2000;
 
 export class CoreLink {
-  /** How to run panallel-core for this link. */
+  /** How to run panallel-core for this link; see also target(). */
   readonly cmd: CoreCommand;
   terminals: Term[] = [];
   state: LinkState = 'connecting';
@@ -60,6 +60,10 @@ export class CoreLink {
   private pending: Promise<CoreChannel> | null = null;
   private listKey = '';
   private closed = false;
+  /** A machine's connections all go over one SSH connection. */
+  private mux: Mux | null = null;
+  /** The machine's panallel-core is too old for that: one SSH connection each. */
+  private noMux = false;
 
   constructor(
     core: CoreCommand,
@@ -71,6 +75,13 @@ export class CoreLink {
 
   get open(): boolean {
     return Boolean(this.chan?.open);
+  }
+
+  /** Where new connections go. */
+  target(): CoreTarget {
+    if (!this.machine || this.noMux || this.closed) return this.cmd;
+    if (!this.mux?.open) this.mux = new Mux(this.cmd);
+    return this.mux;
   }
 
   /** Connects for requests; `start` also starts the server when it is not running. */
@@ -91,9 +102,13 @@ export class CoreLink {
     this.lastTry = Date.now();
     let ch: CoreChannel;
     try {
-      ch = await CoreChannel.open(this.cmd, { start });
+      ch = await CoreChannel.open(this.target(), { start });
     } catch (err) {
       const e = err as CoreError;
+      if (e.code === 'unsupported' && !this.noMux) {
+        this.noMux = true;
+        return this.attempt(start);
+      }
       if (!this.closed) {
         const unreachable = Boolean(this.machine) && e.code !== 'not-running';
         this.state = unreachable ? 'unreachable' : 'stopped';
@@ -164,12 +179,12 @@ export class CoreLink {
   /** Hears about changes as they happen; older versions of panallel-core are read in turns instead. */
   private async openEvents(): Promise<void> {
     if (this.closed || this.events?.open || this.eventsBusy || this.noEvents) return;
-    // Each try is a new SSH connection to a machine: not too often.
+    // Not too often: for a machine without one shared connection, each try is a new SSH connection.
     if (this.machine && Date.now() - this.eventsTry < REMOTE_RETRY_MS) return;
     this.eventsBusy = true;
     this.eventsTry = Date.now();
     try {
-      const stream = await EventStream.open(this.cmd, (e) => this.onEvent(e));
+      const stream = await EventStream.open(this.target(), (e) => this.onEvent(e));
       if (this.closed || !this.chan?.open) return stream.close();
       this.events = stream;
       stream.onClose(() => {
@@ -212,6 +227,8 @@ export class CoreLink {
     const ch = this.chan;
     this.chan = null;
     ch?.close();
+    this.mux?.close();
+    this.mux = null;
   }
 }
 
