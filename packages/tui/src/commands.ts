@@ -11,6 +11,8 @@ export type Command =
   | { kind: 'delete' }
   /** `machine` is undefined for this computer. */
   | { kind: 'terminal'; machine?: string }
+  /** `args`: an optional machine name, then an optional path; the app tells which is which. */
+  | { kind: 'files'; args: string }
   | { kind: 'help' }
   | { kind: 'quit' }
   | { kind: 'error'; message: string };
@@ -28,6 +30,7 @@ export const COMMAND_HELP: [string, string][] = [
   ['/currency <code> <rate>', 'also show costs in your currency, e.g. /currency EUR 0.92'],
   ['/delete', 'delete this chat'],
   ['/terminal [machine]', 'open a new terminal, here or on one of your machines'],
+  ['/files [machine] [path]', 'browse files, here or on one of your machines'],
   ['/help', 'show this screen'],
   ['/quit', 'exit (ctrl+c)'],
 ];
@@ -94,6 +97,9 @@ export function parseCommand(raw: string): Command | undefined {
       if (!arg || arg === 'local') return { kind: 'terminal' };
       if (/^[a-z0-9][a-z0-9-]{0,31}$/.test(arg) && rest.length === 1) return { kind: 'terminal', machine: arg };
       return { kind: 'error', message: 'Usage: /terminal  or  /terminal <machine>' };
+    case 'files':
+    case 'file':
+      return { kind: 'files', args: tail };
     case 'help':
     case '?':
       return { kind: 'help' };

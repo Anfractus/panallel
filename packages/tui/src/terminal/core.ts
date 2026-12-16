@@ -90,7 +90,48 @@ export class CoreError extends Error {
   }
 }
 
-export const CoreErrorCode = { notFound: -32001, ended: -32002, startFailed: -32003, notWaiting: -32004 } as const;
+export const CoreErrorCode = {
+  unknownMethod: -32601,
+  notFound: -32001,
+  ended: -32002,
+  startFailed: -32003,
+  notWaiting: -32004,
+  notText: -32005,
+  changed: -32006,
+  fileFailed: -32007,
+} as const;
+
+/** A file, folder or link, as diptych-core describes it. */
+export interface FileInfo {
+  kind: 'file' | 'folder' | 'link' | 'other';
+  size: number;
+  /** Milliseconds since 1970. */
+  modified?: number;
+  /** Where a link points. Untrusted text. */
+  target?: string;
+}
+
+/** An entry of a folder. Its name is untrusted text. */
+export interface FileEntry extends FileInfo {
+  name: string;
+}
+
+export interface FolderList {
+  /** The folder listed, absolute. Missing from an older diptych-core. */
+  path?: string;
+  entries: FileEntry[];
+  truncated?: boolean;
+}
+
+export interface FileReadResult {
+  content: string;
+  /** Bytes of the file that `content` holds. */
+  read: number;
+  size: number;
+  modified?: number;
+}
+
+export type WatchEvent = { event: 'file.changed'; paths: string[] } | { event: 'resync' };
 
 const EXE = process.platform === 'win32' ? 'diptych-core.exe' : 'diptych-core';
 
@@ -622,6 +663,29 @@ export class EventStream extends Connection {
       throw err;
     }
     return stream;
+  }
+}
+
+/** A connection that hears about changes to files and folders. */
+export class WatchStream extends Connection {
+  /**
+   * Starts watching, without starting the server. Resolves once watching has
+   * begun, with the watched paths made absolute.
+   */
+  static async open(target: CoreTarget, paths: string[], onEvent: (event: WatchEvent) => void): Promise<{ stream: WatchStream; paths: string[] }> {
+    const stream = new WatchStream(target, false);
+    try {
+      await stream.hello();
+      stream.eventFn = (params) => {
+        const e = params as WatchEvent | undefined;
+        if (e && typeof e.event === 'string') onEvent(e);
+      };
+      const r = await stream.request<{ paths: string[] }>('file.watch', { paths });
+      return { stream, paths: r.paths };
+    } catch (err) {
+      stream.close();
+      throw err;
+    }
   }
 }
 

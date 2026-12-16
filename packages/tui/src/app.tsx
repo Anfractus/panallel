@@ -1,3 +1,5 @@
+import os from 'node:os';
+import nodePath from 'node:path';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput, useStdout } from 'ink';
 import chalk from 'chalk';
@@ -27,8 +29,11 @@ import { TextInput, visibleInputLines } from './ui/TextInput.js';
 import { termKey, terminalName, useTerminals, type MouseEvent, type Term, type TerminalInfo } from './terminal/useTerminals.js';
 import { isMouseInput } from './terminal/mouse.js';
 import { ACTIVITY_MARK, WAITING_MARK, activityOf, cleanText, commandText, describeActivity } from './terminal/activity.js';
+import { useFiles } from './files/useFiles.js';
+import { cut, cutStart, formatSize, numberedLines, safeText } from './files/text.js';
+import { parentPath, relativePath } from './files/tree.js';
 
-type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'confirm' | 'login' | 'terminal';
+type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'confirm' | 'login' | 'terminal' | 'files';
 type Tone = 'info' | 'ok' | 'error';
 type PickerItem = { kind: 'header'; label: string; hint?: string } | { kind: 'model'; model: ModelInfo };
 type SideItem = {
@@ -52,6 +57,11 @@ function truncate(s: string, w: number): string {
     out += ch;
   }
   return `${out}…`;
+}
+
+/** Text padded with spaces to the given width. */
+function padTo(s: string, w: number): string {
+  return s + ' '.repeat(Math.max(0, w - stringWidth(s)));
 }
 
 /** Spreads left and right text across the given width. */
@@ -198,6 +208,17 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     },
   });
   const termView = terms.shown !== null;
+  const files = useFiles({
+    linkFor: terms.linkFor,
+    onMessage: (text, tone) => flash(text, tone, tone === 'error' ? 10000 : 6000),
+  });
+  const filesView = files.browser !== null;
+  // The first tree line in view; it moves only as far as the selection needs.
+  const treeTop = useRef(0);
+  // The file view went away: give the keys back.
+  useEffect(() => {
+    if (!filesView && mode === 'files') setMode(sidebarW > 0 ? 'sidebar' : 'input');
+  }, [filesView, mode, sidebarW]);
   // The terminal went away (closed elsewhere, or could not be reached): give the keys back.
   useEffect(() => {
     if (!termView && mode === 'terminal') setMode(sidebarW > 0 ? 'sidebar' : 'input');
@@ -318,6 +339,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   // ---------- Model picker ----------
   const openPicker = useCallback(async () => {
     terms.hide();
+    files.close();
     setMode('picker');
     setPicker({ loading: true, items: [], index: 0 });
     const items: PickerItem[] = [];
@@ -338,7 +360,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     const curIdx = items.findIndex((it) => it.kind === 'model' && it.model.provider === settings.provider && it.model.id === settings.model);
     const firstIdx = items.findIndex((it) => it.kind === 'model');
     setPicker({ loading: false, items, index: curIdx >= 0 ? curIdx : Math.max(0, firstIdx) });
-  }, [link, settings.model, settings.provider, terms.hide]);
+  }, [files.close, link, settings.model, settings.provider, terms.hide]);
 
   const movePicker = (dir: 1 | -1) =>
     setPicker((p) => {
@@ -408,17 +430,50 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   // A reply being written keeps going in the background.
   const startNewChat = useCallback(() => {
     terms.hide();
+    files.close();
     showChat(draftChat());
     setMode('input');
-  }, [showChat, terms.hide]);
+  }, [files.close, showChat, terms.hide]);
 
   const newTerminal = useCallback(
     (machine?: string) => {
       void terms.create(machine).then((ok) => {
-        if (ok) setMode('terminal');
+        if (!ok) return;
+        files.close();
+        setMode('terminal');
       });
     },
-    [terms.create],
+    [files.close, terms.create],
+  );
+
+  /**
+   * Shows the files of a folder on a machine, or on this computer when `machine`
+   * is undefined. Without a path: the folder the app was started in here, the
+   * home folder on a machine. `~` is the home folder. `select` is the entry to
+   * start on.
+   */
+  const openFiles = useCallback(
+    (machine: string | undefined, where?: string, select?: string) => {
+      const home = where === '~' || where?.startsWith('~/') || where?.startsWith('~\\');
+      const rest = where && home ? where.slice(2) : where;
+      // On a machine, diptych-core takes relative paths from the home folder.
+      const path = machine
+        ? !rest
+          ? '.'
+          : rest
+        : !where
+          ? process.cwd()
+          : home
+            ? nodePath.join(os.homedir(), rest ?? '')
+            : nodePath.resolve(process.cwd(), where);
+      void files.open(machine, path, select).then((ok) => {
+        if (!ok) return;
+        terms.hide();
+        treeTop.current = 0;
+        setMode('files');
+      });
+    },
+    [files.open, terms.hide],
   );
 
   const runCommand = useCallback(
@@ -462,6 +517,14 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           return setMode('confirm');
         case 'terminal':
           return newTerminal(cmd.machine);
+        case 'files': {
+          // A machine's name first, or 'local' for this computer, then the path.
+          const m = /^(\S+)(?:\s+([\s\S]*))?$/.exec(cmd.args);
+          const first = m?.[1];
+          const machine = first && terms.groups.some((g) => g.machine === first) ? first : undefined;
+          if (first === 'local' || machine) return openFiles(machine, m?.[2]?.trim() || undefined);
+          return openFiles(undefined, cmd.args || undefined);
+        }
         case 'help':
           return setMode('help');
         case 'quit':
@@ -470,7 +533,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           return flash(cmd.message, 'error');
       }
     },
-    [current.messages.length, doLogin, doLogout, flash, newTerminal, onQuit, openPicker, settings.currency, settings.thinking, startNewChat, updateSettings],
+    [current.messages.length, doLogin, doLogout, flash, newTerminal, onQuit, openFiles, openPicker, settings.currency, settings.thinking, startNewChat, terms.groups, updateSettings],
   );
 
   const onSubmit = useCallback(
@@ -510,6 +573,11 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   };
 
   // ---------- Layout ----------
+  // The file view fills the right side: a border, a title line, then the tree beside a preview.
+  const filesInnerW = rightW - 2;
+  const filesBodyH = Math.max(3, mainH - 3);
+  const treeW = filesInnerW >= 60 ? Math.max(24, Math.min(44, Math.floor(filesInnerW * 0.35))) : filesInnerW;
+  const previewW = filesInnerW - treeW - 1;
   const innerW = rightW - 4;
   const inputLines = mode === 'input' ? visibleInputLines(input, innerW - 2, 5) : 1;
   const inputBoxH = inputLines + 2;
@@ -546,7 +614,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     for (const c of chats) out.push({ key: c.id, kind: 'chat', id: c.id, label: c.title });
     return out;
   }, [chats, terms.available, terms.groups]);
-  const currentKey = terms.shown ? `t:${termKey(terms.shown)}` : current.id;
+  const currentKey = terms.shown ? `t:${termKey(terms.shown)}` : filesView ? '' : current.id;
   const sidebarIndex = Math.max(0, sideItems.findIndex((it) => it.key === sideKey));
   const selectedItem = sideItems[sidebarIndex];
   // The list's lines: section titles are lines of their own; only items can be selected.
@@ -571,11 +639,19 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const sideSel = Math.max(0, sideLines.findIndex((l) => l.key === (mode === 'sidebar' ? selectedItem?.key : currentKey)));
   const sideFrom = Math.max(0, Math.min(sideSel - sideListH + 1, sideLines.length - sideListH));
   const focusList = () => {
-    setSideKey(sideItems.some((it) => it.key === currentKey) ? currentKey : '__new');
+    // Over files, the place in the list is their machine's.
+    const near = filesView ? `__newterm:${files.browser?.machine ?? ''}` : currentKey;
+    setSideKey(sideItems.some((it) => it.key === near) ? near : '__new');
     setMode('sidebar');
     terms.refresh();
   };
   /** ctrl+] in a terminal: back to the list, or to the chat when the list is hidden. */
+  /** esc in the file view: back to the list, or to the chat when the list is hidden. */
+  const leaveFiles = () => {
+    files.close();
+    if (sidebarW > 0) return focusList();
+    setMode('input');
+  };
   const leaveTerminal = () => {
     if (sidebarW > 0) return focusList();
     terms.hide();
@@ -590,7 +666,9 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     } else if (it.kind === 'new-terminal') newTerminal(it.machine);
     else
       void terms.show({ machine: it.machine, id: it.id! }).then((ok) => {
-        if (ok) setMode('terminal');
+        if (!ok) return;
+        files.close();
+        setMode('terminal');
       });
   };
   /** Clicks around a terminal: the list opens what was clicked, the terminal's frame gives it the keys. */
@@ -609,6 +687,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   };
   const openChat = (id: string) => {
     terms.hide();
+    files.close();
     if (id === current.id) return;
     link.call('chat.get', { id }).then(
       (snap) => showChat(snap.chat, snap.streaming),
@@ -678,9 +757,33 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       return;
     }
 
+    if (mode === 'files' && files.browser) {
+      const b = files.browser;
+      const page = Math.max(1, filesBodyH - 2);
+      if (key.escape) return leaveFiles();
+      if (key.shift && key.upArrow) return b.scrollPreview(-3);
+      if (key.shift && key.downArrow) return b.scrollPreview(3);
+      if (key.upArrow) return b.move(-1);
+      if (key.downArrow) return b.move(1);
+      if (key.pageUp) return b.scrollPreview(-page);
+      if (key.pageDown) return b.scrollPreview(page);
+      if (key.rightArrow) return void b.right();
+      if (key.leftArrow) return b.left();
+      if (key.return) return void b.activate();
+      if (key.backspace || key.delete) {
+        const up = parentPath(b.root, b.sep);
+        // On the folder it came from.
+        if (up) openFiles(b.machine, up, b.root);
+        return;
+      }
+      if (inp === 'r') return b.refresh();
+    }
+
     if (key.escape) {
       if (termView) {
         if (mode === 'sidebar') setMode('terminal');
+      } else if (filesView) {
+        if (mode === 'sidebar') setMode('files');
       } else if (streaming) link.call('chat.stop', { chatId: current.id }).catch(() => undefined);
       else if (mode === 'sidebar') setMode('input');
       return;
@@ -690,7 +793,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     if (key.ctrl && inp === 't') return runCommand({ kind: 'thinking' });
     if (key.ctrl && inp === 'r') return setShowReasoning((s) => !s);
     if (key.tab && sidebarW > 0) {
-      if (mode === 'sidebar') setMode(termView ? 'terminal' : 'input');
+      if (mode === 'sidebar') setMode(termView ? 'terminal' : filesView ? 'files' : 'input');
       else focusList();
       return;
     }
@@ -703,7 +806,11 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       if (key.upArrow) setSideKey(sideItems[Math.max(0, sidebarIndex - 1)]?.key ?? '');
       else if (key.downArrow) setSideKey(sideItems[Math.min(sideItems.length - 1, sidebarIndex + 1)]?.key ?? '');
       else if (key.return && it) activateItem(it);
-      else if ((inp === 'x' || key.delete) && it?.term) {
+      else if (inp === 'f' && it) {
+        // The files of the terminal's folder, or of its machine's home folder.
+        if (it.term) openFiles(it.machine, it.term.cwd);
+        else openFiles(it.machine);
+      } else if ((inp === 'x' || key.delete) && it?.term) {
         setClosing(it.term);
         setMode('confirm');
       }
@@ -752,6 +859,10 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       ['tab', 'go to the list of chats and terminals'],
       ['ctrl+]', 'leave a terminal'],
       ['x', 'close the terminal selected in the list'],
+      ['f', 'browse the files of the terminal selected in the list'],
+      ['↑↓ → ← enter', 'move and open folders in the file view'],
+      ['shift+↑↓ pgup pgdn', 'scroll the file shown'],
+      ['backspace', 'go up a folder in the file view'],
       ['shift+pgup / wheel', 'scroll back through a terminal\'s history'],
       ['↑ ↓ / pgup pgdn', 'scroll messages'],
       ['esc', 'stop the reply / close'],
@@ -851,8 +962,10 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         : terms.historyUp !== null
         ? '↑↓ pgup pgdn scroll · esc back to live · ctrl+] leave'
         : 'ctrl+] leave the terminal · shift+pgup or wheel: history'
+      : mode === 'files'
+        ? '↑↓ select · → ← open, close · shift+↑↓ pgup pgdn scroll · backspace up · r reload · esc back'
       : mode === 'sidebar'
-        ? `↑↓ select · enter open${selectedItem?.term ? ' · x close' : ''}${termView ? ' · pgup history' : ''} · tab back`
+        ? `↑↓ select · enter open · f files${selectedItem?.term ? ' · x close' : ''}${termView ? ' · pgup history' : ''} · tab back`
         : streaming && !termView
           ? 'esc stop · ctrl+r thinking'
           : 'ctrl+p model · ctrl+n new · tab list · /help';
@@ -863,7 +976,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       ? chalk.yellow(
           `Close "${terminalName(closing)}"${onMachine(closing.machine)}?${closing.waiting ? ' It will not run again.' : closing.status === 'running' ? ' Its program will be ended.' : ''}  y yes · n no`,
         )
-      : termView && notice
+      : (termView || filesView) && notice
         ? toneColor(notice.tone)(notice.text)
         : chalk.gray(hints);
 
@@ -894,6 +1007,75 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         <Text>{spread(` ${chalk.bold(name)}${chalk.gray(onMachine(t.machine))}`, `${state} `, termCols)}</Text>
         <Box height={termRows} overflow="hidden">
           <Text>{t.state === 'waiting' ? waitingLines(info, termCols, mode === 'terminal').join('\n') : terms.lines.join('\n')}</Text>
+        </Box>
+      </Box>
+    );
+  }
+
+  let filesPane: React.ReactNode = null;
+  let filesStatus = '';
+  if (files.browser) {
+    const b = files.browser;
+    const focused = mode === 'files';
+    const treeRows = b.rows();
+    const sel = Math.max(0, treeRows.findIndex((r) => r.kind === 'entry' && r.path === b.selected));
+    let top = Math.min(treeTop.current, Math.max(0, treeRows.length - filesBodyH));
+    if (sel < top) top = sel;
+    else if (sel >= top + filesBodyH) top = sel - filesBodyH + 1;
+    treeTop.current = top;
+    const treeLines = treeRows.slice(top, top + filesBodyH).map((r) => {
+      const indent = '  '.repeat(r.depth);
+      if (r.kind === 'note') return (r.error ? chalk.red : chalk.gray)(cut(`${indent}  ${r.text}`, treeW));
+      const mark = r.folder ? (r.expanded ? '▾' : '▸') : ' ';
+      const link = r.entry.kind === 'link' && r.entry.target ? ` → ${safeText(r.entry.target)}` : '';
+      const plain = cut(`${indent}${mark} ${safeText(r.name)}${link}${r.loading ? ' …' : ''}`, treeW);
+      if (r.path === b.selected) return focused ? chalk.inverse(padTo(plain, treeW)) : chalk.bold(plain);
+      return r.folder ? chalk.cyan(plain) : r.name.startsWith('.') || r.entry.kind === 'link' ? chalk.gray(plain) : plain;
+    });
+
+    const previewLines: string[] = [];
+    const p = b.preview?.path === b.selected ? b.preview : undefined;
+    const row = b.selectedRow();
+    if (previewW >= 10 && row) {
+      const facts: string[] = [];
+      if (p?.size !== undefined) facts.push(formatSize(p.size));
+      if (p?.partial !== undefined) facts.push(`first ${formatSize(p.partial)} shown`);
+      if (p?.lines) facts.push(`${p.lines.length} ${p.lines.length === 1 ? 'line' : 'lines'}`);
+      const folder = row.folder ? b.folders.get(row.path) : undefined;
+      if (folder?.entries) facts.push(`${folder.entries.length} ${folder.entries.length === 1 ? 'item' : 'items'}`);
+      const factText = facts.join(' · ');
+      const name = cut(safeText(relativePath(b.root, row.path, b.sep)), Math.max(8, previewW - stringWidth(factText) - 2));
+      previewLines.push(spread(chalk.bold(name), chalk.gray(factText), previewW));
+      if (row.folder) previewLines.push('', chalk.gray(row.expanded ? 'enter or ← closes the folder' : 'enter or → opens the folder'));
+      else if (!p || (p.loading && !p.lines)) previewLines.push(chalk.gray('Loading…'));
+      else if (p.error) previewLines.push('', ...wrapLines(p.error, previewW).map((l) => chalk.red(l)));
+      else if (p.binary) previewLines.push('', chalk.gray('Not a text file.'));
+      else if (p.lines) previewLines.push(...numberedLines(p.lines, p.scroll, filesBodyH - 1, previewW));
+    }
+
+    const homeDir = os.homedir();
+    const rootShown = !b.machine && (b.root === homeDir || b.root.startsWith(homeDir + nodePath.sep)) ? `~${b.root.slice(homeDir.length)}` : b.root;
+    const lineInfo = p?.lines?.length ? `${p.scroll + 1}–${Math.min(p.scroll + filesBodyH - 1, p.lines.length)} of ${p.lines.length}` : '';
+    const where = cutStart(safeText(rootShown), Math.max(10, filesInnerW - stringWidth(lineInfo) - stringWidth(onMachine(b.machine)) - 12));
+    const title = spread(` ${chalk.bold('Files')} ${chalk.gray('·')} ${where}${chalk.gray(onMachine(b.machine))}`, `${chalk.gray(lineInfo)} `, filesInnerW);
+    filesStatus = b.watching ? '' : chalk.yellow('not watching for changes · r reloads');
+    filesPane = (
+      <Box flexDirection="column" width={rightW} height={mainH} borderStyle="round" borderColor={focused ? 'cyan' : 'gray'}>
+        <Text>{title}</Text>
+        <Box flexDirection="row" height={filesBodyH}>
+          <Box width={treeW} height={filesBodyH} overflow="hidden">
+            <Text>{treeLines.join('\n')}</Text>
+          </Box>
+          {previewW >= 10 && (
+            <>
+              <Box width={1} height={filesBodyH} overflow="hidden">
+                <Text color="gray">{Array.from({ length: filesBodyH }, () => '│').join('\n')}</Text>
+              </Box>
+              <Box width={previewW} height={filesBodyH} overflow="hidden">
+                <Text>{previewLines.slice(0, filesBodyH).join('\n')}</Text>
+              </Box>
+            </>
+          )}
         </Box>
       </Box>
     );
@@ -944,7 +1126,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
             })}
           </Box>
         )}
-        {termPane ?? (
+        {termPane ?? filesPane ?? (
         <Box flexDirection="column" width={rightW}>
           <Box flexDirection="column" height={chatBoxH} borderStyle="round" borderColor="gray" paddingX={1}>
             <Text>{header}</Text>
@@ -972,7 +1154,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         </Box>
         )}
       </Box>
-      <Text>{spread(` ${statusLeft}`, `${termView ? chalk.gray(termStatus) : statusRight} `, cols)}</Text>
+      <Text>{spread(` ${statusLeft}`, `${termView ? chalk.gray(termStatus) : filesView ? filesStatus : statusRight} `, cols)}</Text>
     </Box>
   );
 }

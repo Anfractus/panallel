@@ -632,6 +632,8 @@ export function useTerminals(opts: TerminalsOptions) {
 
   return {
     available: Boolean(core),
+    /** The link to a machine's diptych-core (undefined for this computer), if there is one. */
+    linkFor,
     /** This computer's terminals first, then each machine's. */
     groups,
     /** Every terminal, of every machine. */

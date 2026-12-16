@@ -8,6 +8,9 @@
 // Machines are listed in machines.json; `--on <machine>` keeps that machine's
 // terminals in a folder of its own, and one marked `unreachable` fails like ssh;
 // one marked `noMux` stands for a diptych-core from before `connect --mux`.
+// Files are this computer's, whatever the machine; relative paths start at
+// MOCK_CORE_FILES_HOME (or the state folder). One marked `noFiles` stands for
+// a diptych-core from before files.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,6 +25,7 @@ if (args[0] === 'machine' && args[1] === 'ls' && args[2] === '--json') {
 }
 let dir = home;
 let machine;
+let noFiles = false;
 if (args[0] === '--on') {
   const m = machines.find((x) => x.name === args[1]);
   if (!m) {
@@ -37,6 +41,7 @@ if (args[0] === '--on') {
     process.exit(2);
   }
   machine = m.name;
+  noFiles = Boolean(m.noFiles);
   dir = path.join(home, `on-${m.name}`);
   fs.mkdirSync(dir, { recursive: true });
   args = args.slice(2);
@@ -98,6 +103,11 @@ function handle(req) {
       }, 30);
       return;
     }
+    case 'file.list':
+    case 'file.read':
+    case 'file.watch':
+      if (noFiles) return fail(-32601, 'unknown method');
+      return files(req, reply, fail);
     case 'terminal.list':
       return reply({ terminals: list });
     case 'terminal.start': {
@@ -139,6 +149,67 @@ function handle(req) {
     default:
       return fail(-32601, 'unknown method');
   }
+}
+
+function resolvePath(p) {
+  return path.resolve(process.env.MOCK_CORE_FILES_HOME ?? home, p);
+}
+
+function fileError(err, p, fail) {
+  if (err.code === 'ENOENT') return fail(-32001, `nothing is at ${p}`);
+  return fail(-32007, `cannot read ${p}: ${err.code}`);
+}
+
+function files(req, reply, fail) {
+  const p = req.params ?? {};
+  if (req.method === 'file.list') {
+    const at = resolvePath(p.path);
+    try {
+      const entries = fs.readdirSync(at, { withFileTypes: true }).map((d) => {
+        const kind = d.isSymbolicLink() ? 'link' : d.isDirectory() ? 'folder' : d.isFile() ? 'file' : 'other';
+        const st = fs.lstatSync(path.join(at, d.name));
+        return { name: d.name, kind, size: st.size, modified: Math.floor(st.mtimeMs) };
+      });
+      return reply({ path: at, entries });
+    } catch (err) {
+      return fileError(err, at, fail);
+    }
+  }
+  if (req.method === 'file.read') {
+    const at = resolvePath(p.path);
+    try {
+      const bytes = fs.readFileSync(at);
+      const part = bytes.subarray(p.offset ?? 0, (p.offset ?? 0) + (p.length ?? 4 << 20));
+      let content;
+      try {
+        content = new TextDecoder('utf-8', { fatal: true }).decode(part);
+      } catch {
+        return fail(-32005, `${at} is not UTF-8 text; read it as base64`);
+      }
+      return reply({ content, read: part.length, size: bytes.length, modified: Math.floor(fs.statSync(at).mtimeMs) });
+    } catch (err) {
+      return fileError(err, at, fail);
+    }
+  }
+  // file.watch: folders, not their insides; changes gathered for a moment.
+  const roots = (p.paths ?? []).map(resolvePath);
+  const pending = new Set();
+  let timer;
+  try {
+    for (const root of roots) {
+      fs.watch(root, (_, name) => {
+        pending.add(name ? path.join(root, name.toString()) : root);
+        timer ??= setTimeout(() => {
+          timer = undefined;
+          send({ method: 'event', params: { event: 'file.changed', paths: [...pending] } });
+          pending.clear();
+        }, 50);
+      });
+    }
+  } catch (err) {
+    return fileError(err, roots[0], fail);
+  }
+  reply({ paths: roots });
 }
 
 function onFrame(kind, payload) {

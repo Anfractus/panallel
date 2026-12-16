@@ -9,7 +9,7 @@ Diptych is built by [Anfractus](https://github.com/Anfractus).
 ## Why Diptych
 
 - **Replies keep going.** Close the window in the middle of a long answer and Diptych finishes it anyway. Open Diptych again and the full reply is waiting. You can also start a new chat while another reply is still being written.
-- **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Programs in it keep running after you close Diptych, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer.
+- **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Programs in it keep running after you close Diptych, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer, and browse their files without leaving Diptych.
 - **Every model, one window.** DeepSeek, ChatGPT and the OpenAI API side by side. Press `ctrl+p` and pick another model mid-conversation.
 - **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed.
 - **Know what you spend.** Every pay-as-you-go reply shows its token count and cost, plus a running total for the chat. DeepSeek's peak and off-peak prices are applied automatically, and you can show costs in your own currency too.
@@ -85,6 +85,12 @@ Every terminal diptych-core is running shows up in the list, including ones you 
 
 **Know when an agent needs you.** Programs and coding agents that report their status (with the OSC 7501 escape sequence) show it right in Diptych: `◌` while they work, `✓` when they are done, `!` when they wait for your approval or answer, and `✗` when they fail. The terminal's title bar shows what they are doing, such as `working 40%: Building the app`. When a terminal in the background finishes, fails or starts waiting for you, Diptych tells you in the status bar and rings the bell, so you can get on with something else while your agents work.
 
+## Files
+
+See what is in a project without leaving Diptych. Type `/files` to browse the folder you started Diptych from, `/files ~/notes` for any other folder, or `/files my-server` for your home folder on one of your servers. In the list, press `f` on a terminal to open the folder it is in.
+
+Folders sit on the left and open in place with `→` or `enter`. The selected file is shown on the right with line numbers, so you can read code, logs and configs as they are. Scroll it with `shift+↑ ↓` or `pgup pgdn`, press `backspace` to go up a folder, and `esc` to go back. The view keeps itself up to date: when a build writes a file or an agent edits one, the tree and the file on screen change with it, on your servers too. Files are only ever read, never changed, and names and text that try to pass escape sequences to your terminal are shown as plain symbols.
+
 ## Commands
 
 | Command | What it does |
@@ -99,6 +105,7 @@ Every terminal diptych-core is running shows up in the list, including ones you 
 | `/currency <code> <rate>` | Also show costs in your currency, e.g. `/currency EUR 0.92` (`/currency off` to stop) |
 | `/delete` | Delete the current chat |
 | `/terminal [machine]` | Open a new terminal, on this computer or on one of your servers |
+| `/files [machine] [folder]` | Browse files, on this computer or on one of your servers |
 | `/help` | Show all commands and shortcuts |
 | `/quit` | Exit |
 
@@ -114,6 +121,7 @@ Every terminal diptych-core is running shows up in the list, including ones you 
 | `tab` | Jump to the list of chats and terminals and back |
 | `ctrl+]` | Leave a terminal and go back to the list |
 | `x` | Close the terminal selected in the list |
+| `f` | Browse the folder of the terminal selected in the list |
 | `shift+pgup`, mouse wheel | Scroll back through a terminal's history |
 | `enter`, `s` | In a terminal marked `↻`: run its program again, or open a shell instead |
 | `↑ ↓`, `pgup pgdn` | Scroll through messages |
@@ -151,7 +159,8 @@ If one of these files is ever damaged, Diptych never overwrites it. It moves the
 - [x] Real shell terminals inside Diptych, powered by [diptych-core](https://github.com/Anfractus/diptych-core)
 - [x] Chats that keep running after you close the window
 - [ ] Coding agents that keep running after you close the window. Start a chat in your terminal and pick it up in the desktop app
-- [ ] See what your agents changed: a file tree, a file viewer and side-by-side diffs
+- [x] A file tree and file viewer that follow every change, on your computer and your servers
+- [ ] See what your agents changed with side-by-side diffs
 - [x] Terminals on your own servers over SSH: your agents keep running there, even while your laptop is off
 - [x] See at a glance when an agent is working, done or waiting for you
 - [x] Terminals that come back after you restart your computer
