@@ -1,13 +1,13 @@
 {
-  "name": "@panallel/tui",
+  "name": "@diptych/tui",
   "version": "0.1.0",
-  "description": "The Panallel terminal app",
+  "description": "The Diptych terminal app",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@panallel/host": "0.1.0",
-    "@panallel/protocol": "0.1.0",
+    "@diptych/host": "0.1.0",
+    "@diptych/protocol": "0.1.0",
     "@xterm/addon-unicode11": "^0.9.0",
     "@xterm/headless": "^6.0.0",
     "chalk": "^5.6.2",

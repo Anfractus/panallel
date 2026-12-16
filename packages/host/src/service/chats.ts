@@ -1,4 +1,4 @@
-import { PROVIDERS, type ChatSnapshot, type ChatSummary, type Events } from '@panallel/protocol';
+import { PROVIDERS, type ChatSnapshot, type ChatSummary, type Events } from '@diptych/protocol';
 import { deleteChat, listChats, saveChat, titleFrom } from '../core/store.js';
 import type { Chat, ChatMessage, Credentials, ProviderId, StoredSettings, StreamRequest } from '../core/types.js';
 import { ProviderError } from '../core/types.js';

@@ -18,11 +18,11 @@ APP = os.path.join(ROOT, "packages", "tui", "dist", "index.js")
 mock = subprocess.Popen(["node", os.path.join(ROOT, "test", "mock-server.mjs")],
                         env={**os.environ, "PORT": "47811", "DELAY": "35"}, stdout=subprocess.PIPE, text=True)
 base = mock.stdout.readline().strip()
-home = tempfile.mkdtemp(prefix="panallel-tui-")
+home = tempfile.mkdtemp(prefix="diptych-tui-")
 
 env = {**os.environ, "TERM": "xterm-256color", "FORCE_COLOR": "3", "COLORTERM": "truecolor",
-       "PANALLEL_HOME": home, "PANALLEL_DEEPSEEK_BASE_URL": f"{base}/deepseek",
-       "PANALLEL_OPENAI_BASE_URL": f"{base}/v1", "PANALLEL_OPENAI_AUTH_BASE": f"{base}/auth",
+       "DIPTYCH_HOME": home, "DIPTYCH_DEEPSEEK_BASE_URL": f"{base}/deepseek",
+       "DIPTYCH_OPENAI_BASE_URL": f"{base}/v1", "DIPTYCH_OPENAI_AUTH_BASE": f"{base}/auth",
        "BROWSER": os.path.join(ROOT, "test", "fakebin", "xdg-open"),
        "PATH": os.path.join(ROOT, "test", "fakebin") + os.pathsep + os.environ.get("PATH", "")}
 

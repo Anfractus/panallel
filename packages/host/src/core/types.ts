@@ -1,4 +1,4 @@
-import type { Effort, Settings, Usage, ChatMessage } from '@panallel/protocol';
+import type { Effort, Settings, Usage, ChatMessage } from '@diptych/protocol';
 
 export type {
   Chat,
@@ -10,7 +10,7 @@ export type {
   Role,
   Settings,
   Usage,
-} from '@panallel/protocol';
+} from '@diptych/protocol';
 
 /** Settings as stored on disk. Also holds this machine's id for Sign in with ChatGPT. */
 export interface StoredSettings extends Settings {

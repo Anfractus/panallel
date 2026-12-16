@@ -12,9 +12,9 @@ import type { AddressInfo } from 'node:net';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import type { ChatGptRecord } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
-import { APP_DISPLAY_NAME } from '@panallel/protocol';
+import { APP_DISPLAY_NAME } from '@diptych/protocol';
 
-const AUTH_BASE = process.env.PANALLEL_OPENAI_AUTH_BASE ?? 'https://auth.openai.com';
+const AUTH_BASE = process.env.DIPTYCH_OPENAI_AUTH_BASE ?? 'https://auth.openai.com';
 export const OPENAI_RESOURCE = 'https://api.openai.com/v1';
 const AUTHORIZE_URL = `${AUTH_BASE}/api/accounts/authorize`;
 const TOKEN_URL = `${AUTH_BASE}/api/accounts/oauth/token`;

@@ -1,5 +1,5 @@
-// Tests for terminals: the panallel-core client (against a stand-in, and against the
-// real program when PANALLEL_CORE points to it) and drawing the screen.
+// Tests for terminals: the diptych-core client (against a stand-in, and against the
+// real program when DIPTYCH_CORE points to it) and drawing the screen.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -32,7 +32,7 @@ const tempDir = (name) => {
   made.push(dir);
   return dir;
 };
-// A stopped panallel-core may hold its files for a moment; what cannot go is left behind.
+// A stopped diptych-core may hold its files for a moment; what cannot go is left behind.
 after(() => {
   for (const dir of made) {
     try {
@@ -51,15 +51,15 @@ async function until(check, what, ms = 10000) {
   }
 }
 
-test('panallel-core is found through PANALLEL_CORE or absolute PATH entries only', () => {
-  const dir = tempDir('panallel-core-bin-');
-  const exe = path.join(dir, process.platform === 'win32' ? 'panallel-core.exe' : 'panallel-core');
+test('diptych-core is found through DIPTYCH_CORE or absolute PATH entries only', () => {
+  const dir = tempDir('diptych-core-bin-');
+  const exe = path.join(dir, process.platform === 'win32' ? 'diptych-core.exe' : 'diptych-core');
   fs.writeFileSync(exe, '');
   fs.chmodSync(exe, 0o755);
   assert.deepEqual(findCore({ PATH: ['relative', dir].join(path.delimiter) }), { file: exe });
   assert.equal(findCore({ PATH: 'relative' }), undefined);
-  assert.deepEqual(findCore({ PANALLEL_CORE: exe, PATH: '' }), { file: exe });
-  assert.equal(findCore({ PANALLEL_CORE: path.join(dir, 'missing'), PATH: dir }), undefined);
+  assert.deepEqual(findCore({ DIPTYCH_CORE: exe, PATH: '' }), { file: exe });
+  assert.equal(findCore({ DIPTYCH_CORE: path.join(dir, 'missing'), PATH: dir }), undefined);
 });
 
 test('Frames are read across chunk boundaries', () => {
@@ -190,7 +190,7 @@ test('Key presses are passed on the way the program asked for', () => {
 });
 
 test('Terminals are listed, started, shown, typed into, resized and closed', async () => {
-  process.env.MOCK_CORE_STATE = tempDir('panallel-mock-core-');
+  process.env.MOCK_CORE_STATE = tempDir('diptych-mock-core-');
   await assert.rejects(CoreChannel.open(MOCK, { start: false }), (err) => err.code === 'not-running');
 
   const ch = await CoreChannel.open(MOCK, { start: true });
@@ -264,7 +264,7 @@ test('Commands to run again are shown on one line, as they are', () => {
 });
 
 test('Terminals that came back after a restart wait until they are resumed', async () => {
-  const dir = tempDir('panallel-mock-core-');
+  const dir = tempDir('diptych-mock-core-');
   process.env.MOCK_CORE_STATE = dir;
   const base = { labels: {}, cols: 40, rows: 10, status: 'exited', attached: 0, created_at: 1, waiting: true };
   const asked = { ...base, id: '1', argv: ['editor'], resume: { argv: ['editor', '--restore'], cwd: os.homedir(), reported: true } };
@@ -297,7 +297,7 @@ test('Terminals that came back after a restart wait until they are resumed', asy
 });
 
 test('Events about terminals arrive as they happen', async () => {
-  process.env.MOCK_CORE_STATE = tempDir('panallel-mock-core-');
+  process.env.MOCK_CORE_STATE = tempDir('diptych-mock-core-');
   const ch = await CoreChannel.open(MOCK, { start: true });
   const events = [];
   const stream = await EventStream.open(MOCK, (e) => events.push(e));
@@ -321,13 +321,13 @@ test('Events about terminals arrive as they happen', async () => {
 });
 
 test('Machines are listed, and each has its own terminals', async () => {
-  const dir = tempDir('panallel-mock-core-');
+  const dir = tempDir('diptych-mock-core-');
   process.env.MOCK_CORE_STATE = dir;
   assert.deepEqual(await listMachines(MOCK), []);
   const machines = [
     { name: 'vps', destination: 'me@vps.example' },
     { name: 'down', destination: 'down.example', unreachable: true },
-    // A panallel-core from before it could carry several connections at once.
+    // A diptych-core from before it could carry several connections at once.
     { name: 'old', destination: 'old.example', noMux: true },
     // Never passed on: it would read as an option.
     { name: '-oProxyCommand=x', destination: 'x' },
@@ -393,7 +393,7 @@ test('Machines are listed, and each has its own terminals', async () => {
       [lt.id],
     );
 
-    // An older panallel-core on the machine: one connection each, as before.
+    // An older diptych-core on the machine: one connection each, as before.
     const oc = await old.connect(true);
     await oc.start({ cols: 40, rows: 10 });
     await old.readList();
@@ -409,7 +409,7 @@ test('Machines are listed, and each has its own terminals', async () => {
 });
 
 test('One process carries many connections', async () => {
-  process.env.MOCK_CORE_STATE = tempDir('panallel-mock-core-');
+  process.env.MOCK_CORE_STATE = tempDir('diptych-mock-core-');
   const mux = new Mux(MOCK);
   try {
     await assert.rejects(CoreChannel.open(mux, { start: false }), (err) => err.code === 'not-running');
@@ -448,9 +448,9 @@ test('One process carries many connections', async () => {
   }
 });
 
-const real = process.env.PANALLEL_CORE ? findCore() : undefined;
+const real = process.env.DIPTYCH_CORE ? findCore() : undefined;
 
-/** Ends every terminal of the panallel-core in PANALLEL_CORE_HOME, and waits until it is gone. */
+/** Ends every terminal of the diptych-core in DIPTYCH_CORE_HOME, and waits until it is gone. */
 function stopAll(core) {
   try {
     execFileSync(core.file, ['server', 'stop', '--all'], { stdio: 'ignore', timeout: 30000 });
@@ -458,10 +458,10 @@ function stopAll(core) {
     // not running
   }
 }
-test('The real panallel-core runs a program in a terminal', { skip: real ? false : 'set PANALLEL_CORE to run it' }, async () => {
-  const home = tempDir('panallel-core-home-');
-  const saved = process.env.PANALLEL_CORE_HOME;
-  process.env.PANALLEL_CORE_HOME = home;
+test('The real diptych-core runs a program in a terminal', { skip: real ? false : 'set DIPTYCH_CORE to run it' }, async () => {
+  const home = tempDir('diptych-core-home-');
+  const saved = process.env.DIPTYCH_CORE_HOME;
+  process.env.DIPTYCH_CORE_HOME = home;
   const ch = await CoreChannel.open(real, { start: true });
   try {
     const echo = "process.stdin.on('data', (d) => process.stdout.write('got:' + d.toString().trim() + '\\n'))";
@@ -500,15 +500,15 @@ test('The real panallel-core runs a program in a terminal', { skip: real ? false
   } finally {
     ch.close();
     stopAll(real);
-    if (saved === undefined) delete process.env.PANALLEL_CORE_HOME;
-    else process.env.PANALLEL_CORE_HOME = saved;
+    if (saved === undefined) delete process.env.DIPTYCH_CORE_HOME;
+    else process.env.DIPTYCH_CORE_HOME = saved;
   }
 });
 
-test('The real panallel-core carries many connections over one', { skip: real ? false : 'set PANALLEL_CORE to run it' }, async () => {
-  const home = tempDir('panallel-core-home-');
-  const saved = process.env.PANALLEL_CORE_HOME;
-  process.env.PANALLEL_CORE_HOME = home;
+test('The real diptych-core carries many connections over one', { skip: real ? false : 'set DIPTYCH_CORE to run it' }, async () => {
+  const home = tempDir('diptych-core-home-');
+  const saved = process.env.DIPTYCH_CORE_HOME;
+  process.env.DIPTYCH_CORE_HOME = home;
   const mux = new Mux(real);
   try {
     await assert.rejects(CoreChannel.open(mux, { start: false }), (err) => err.code === 'not-running');
@@ -535,18 +535,18 @@ test('The real panallel-core carries many connections over one', { skip: real ? 
   } finally {
     mux.close();
     stopAll(real);
-    if (saved === undefined) delete process.env.PANALLEL_CORE_HOME;
-    else process.env.PANALLEL_CORE_HOME = saved;
+    if (saved === undefined) delete process.env.DIPTYCH_CORE_HOME;
+    else process.env.DIPTYCH_CORE_HOME = saved;
   }
 });
 
-test('The real panallel-core brings terminals back after a restart', { skip: real ? false : 'set PANALLEL_CORE to run it' }, async () => {
-  const home = tempDir('panallel-core-home-');
-  const work = tempDir('panallel-core-work-');
-  const saved = { home: process.env.PANALLEL_CORE_HOME, elevated: process.env.PANALLEL_CORE_RESUME_ELEVATED };
-  process.env.PANALLEL_CORE_HOME = home;
+test('The real diptych-core brings terminals back after a restart', { skip: real ? false : 'set DIPTYCH_CORE to run it' }, async () => {
+  const home = tempDir('diptych-core-home-');
+  const work = tempDir('diptych-core-work-');
+  const saved = { home: process.env.DIPTYCH_CORE_HOME, elevated: process.env.DIPTYCH_CORE_RESUME_ELEVATED };
+  process.env.DIPTYCH_CORE_HOME = home;
   // Reports count even when the tests run with administrator rights.
-  process.env.PANALLEL_CORE_RESUME_ELEVATED = '1';
+  process.env.DIPTYCH_CORE_RESUME_ELEVATED = '1';
   const keepAlive = 'setTimeout(() => {}, 600000);';
   // A program that asks, with OSC 7577, to be started again as `again.mjs`.
   const again = path.join(work, 'again.mjs');
@@ -602,7 +602,7 @@ ${keepAlive}`,
   } finally {
     ch.close();
     stopAll(real);
-    for (const [key, value] of [['PANALLEL_CORE_HOME', saved.home], ['PANALLEL_CORE_RESUME_ELEVATED', saved.elevated]]) {
+    for (const [key, value] of [['DIPTYCH_CORE_HOME', saved.home], ['DIPTYCH_CORE_RESUME_ELEVATED', saved.elevated]]) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }

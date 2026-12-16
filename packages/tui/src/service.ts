@@ -14,13 +14,13 @@ import {
   type Events,
   type Method,
   type Methods,
-} from '@panallel/protocol';
+} from '@diptych/protocol';
 
 export const VERSION = (JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 const CLIENT = { client: 'tui', version: VERSION };
 
 function serviceMain(): string {
-  return fileURLToPath(import.meta.resolve('@panallel/host/main'));
+  return fileURLToPath(import.meta.resolve('@diptych/host/main'));
 }
 
 /** Starts the chat service in the background, detached from this terminal. */
@@ -57,7 +57,7 @@ export async function openService(): Promise<ServiceClient> {
   if (client.info.protocol !== PROTOCOL) {
     client.close();
     throw new ServiceError(
-      'An older Panallel service is still busy writing a reply. Try again when it is done, or stop it with: panallel service stop',
+      'An older Diptych service is still busy writing a reply. Try again when it is done, or stop it with: diptych service stop',
       'protocol',
     );
   }
@@ -85,7 +85,7 @@ export class ServiceLink {
   }
 
   call<M extends Method>(method: M, params: Methods[M]['params']): Promise<Methods[M]['result']> {
-    if (!this.client) return Promise.reject(new ServiceError('Not connected to the Panallel service. Reconnecting…', 'closed'));
+    if (!this.client) return Promise.reject(new ServiceError('Not connected to the Diptych service. Reconnecting…', 'closed'));
     return this.client.call(method, params);
   }
 
@@ -139,17 +139,17 @@ export class ServiceLink {
   }
 }
 
-/** `panallel service <status|start|stop>`: manage the background service. */
+/** `diptych service <status|start|stop>`: manage the background service. */
 export async function serviceCommand(args: string[]): Promise<number> {
   const cmd = args[0] ?? 'status';
   if (cmd === 'start') {
     const client = await openService();
-    console.log(`The Panallel service is running (process ${client.info.pid}, version ${client.info.version}).`);
+    console.log(`The Diptych service is running (process ${client.info.pid}, version ${client.info.version}).`);
     client.close();
     return 0;
   }
   if (cmd !== 'status' && cmd !== 'stop') {
-    console.error('Usage: panallel service status | start | stop');
+    console.error('Usage: diptych service status | start | stop');
     return 2;
   }
   let client: ServiceClient;
@@ -157,20 +157,20 @@ export async function serviceCommand(args: string[]): Promise<number> {
     client = await ServiceClient.connect(CLIENT);
   } catch (err) {
     if (!isNotRunning(err)) throw err;
-    console.log('The Panallel service is not running.');
+    console.log('The Diptych service is not running.');
     return cmd === 'stop' ? 0 : 1;
   }
   if (cmd === 'stop') {
     await client.call('service.stop', {});
     await client.closed;
-    console.log('The Panallel service has stopped.');
+    console.log('The Diptych service has stopped.');
     return 0;
   }
   const s = await client.call('service.status', {});
   client.close();
   const replies = s.streaming === 1 ? '1 reply' : `${s.streaming} replies`;
   const apps = s.clients - 1 === 1 ? '1 app' : `${s.clients - 1} apps`;
-  console.log(`The Panallel service is running (process ${s.pid}, version ${s.version}).`);
+  console.log(`The Diptych service is running (process ${s.pid}, version ${s.version}).`);
   console.log(`Running since ${s.startedAt}; ${apps} connected, ${replies} being written.`);
   return 0;
 }

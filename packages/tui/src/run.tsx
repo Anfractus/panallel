@@ -1,6 +1,6 @@
 import React from 'react';
 import { render } from 'ink';
-import type { ServiceState } from '@panallel/protocol';
+import type { ServiceState } from '@diptych/protocol';
 import { App } from './app.js';
 import type { ServiceLink } from './service.js';
 import { MOUSE_OFF } from './terminal/mouse.js';

@@ -3,7 +3,7 @@ import type { ModelInfo, StreamEvent, StreamRequest } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
 import { planErrorMessage, toProviderError } from './errors.js';
 
-export const OPENAI_BASE_URL = process.env.PANALLEL_OPENAI_BASE_URL ?? 'https://api.openai.com/v1';
+export const OPENAI_BASE_URL = process.env.DIPTYCH_OPENAI_BASE_URL ?? 'https://api.openai.com/v1';
 
 function client(token: string) {
   return new OpenAI({ apiKey: token, baseURL: OPENAI_BASE_URL });

@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 
-export const APP_NAME = 'panallel';
-export const APP_DISPLAY_NAME = 'Panallel';
+export const APP_NAME = 'diptych';
+export const APP_DISPLAY_NAME = 'Diptych';
 
-const base = path.resolve(process.env.PANALLEL_HOME ?? envPaths(APP_NAME, { suffix: '' }).config);
+const base = path.resolve(process.env.DIPTYCH_HOME ?? envPaths(APP_NAME, { suffix: '' }).config);
 
 export const paths = {
   root: base,
@@ -27,10 +27,10 @@ export function serviceEndpoint(root = paths.root): string {
   const hash = createHash('sha256').update(key).digest('hex').slice(0, 16);
   if (process.platform === 'win32') {
     const user = (os.userInfo().username || 'user').replace(/[^A-Za-z0-9_.-]/g, '_');
-    return `\\\\.\\pipe\\panallel-${user}-${hash}`;
+    return `\\\\.\\pipe\\diptych-${user}-${hash}`;
   }
   const inRoot = path.join(root, 'service.sock');
   // Unix socket paths are limited to about 100 bytes.
   if (Buffer.byteLength(inRoot) <= 100) return inRoot;
-  return path.join(os.tmpdir(), `panallel-${process.getuid?.() ?? 'user'}`, `${hash}.sock`);
+  return path.join(os.tmpdir(), `diptych-${process.getuid?.() ?? 'user'}`, `${hash}.sock`);
 }

@@ -1,5 +1,5 @@
-// One panallel-core to talk to: the one on this computer, or one on a machine
-// that panallel-core reaches over SSH (`--on <machine>`). A link keeps a
+// One diptych-core to talk to: the one on this computer, or one on a machine
+// that diptych-core reaches over SSH (`--on <machine>`). A link keeps a
 // connection for requests, hears about changes, and keeps the list of terminals.
 import { execFile } from 'node:child_process';
 import os from 'node:os';
@@ -28,7 +28,7 @@ export function termKey(t: TermRef): string {
  */
 export type LinkState = 'connecting' | 'ready' | 'stopped' | 'unreachable';
 
-/** The same rule panallel-core has for machine names. */
+/** The same rule diptych-core has for machine names. */
 const MACHINE_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 /** With events coming in, the list is still read again this often, to be safe. */
 const EVENTS_POLL_MS = 15000;
@@ -41,7 +41,7 @@ const REMOTE_RETRY_MS = 30000;
 const REMOTE_LOST_MS = 2000;
 
 export class CoreLink {
-  /** How to run panallel-core for this link; see also target(). */
+  /** How to run diptych-core for this link; see also target(). */
   readonly cmd: CoreCommand;
   terminals: Term[] = [];
   state: LinkState = 'connecting';
@@ -51,7 +51,7 @@ export class CoreLink {
   private events: EventStream | null = null;
   private eventsBusy = false;
   private eventsTry = 0;
-  /** This panallel-core does not send events. */
+  /** This diptych-core does not send events. */
   private noEvents = false;
   private lastRead = 0;
   private lastTry = 0;
@@ -62,7 +62,7 @@ export class CoreLink {
   private closed = false;
   /** A machine's connections all go over one SSH connection. */
   private mux: Mux | null = null;
-  /** The machine's panallel-core is too old for that: one SSH connection each. */
+  /** The machine's diptych-core is too old for that: one SSH connection each. */
   private noMux = false;
 
   constructor(
@@ -112,7 +112,7 @@ export class CoreLink {
       if (!this.closed) {
         const unreachable = Boolean(this.machine) && e.code !== 'not-running';
         this.state = unreachable ? 'unreachable' : 'stopped';
-        this.error = unreachable ? e.message.replace(/^panallel-core:\s*/, '') : undefined;
+        this.error = unreachable ? e.message.replace(/^diptych-core:\s*/, '') : undefined;
         this.retryAt = unreachable ? Date.now() + REMOTE_RETRY_MS : 0;
         this.onChange(this);
       }
@@ -176,7 +176,7 @@ export class CoreLink {
     if (e.event === 'terminal.started') this.setTerminals([...cur, t].sort((a, b) => Number(a.id) - Number(b.id)));
   }
 
-  /** Hears about changes as they happen; older versions of panallel-core are read in turns instead. */
+  /** Hears about changes as they happen; older versions of diptych-core are read in turns instead. */
   private async openEvents(): Promise<void> {
     if (this.closed || this.events?.open || this.eventsBusy || this.noEvents) return;
     // Not too often: for a machine without one shared connection, each try is a new SSH connection.
@@ -233,8 +233,8 @@ export class CoreLink {
 }
 
 /**
- * The names of the machines added with `panallel-core machine add`, in their order.
- * Undefined when they cannot be read; a panallel-core without machines has none.
+ * The names of the machines added with `diptych-core machine add`, in their order.
+ * Undefined when they cannot be read; a diptych-core without machines has none.
  */
 export function listMachines(core: CoreCommand): Promise<string[] | undefined> {
   return new Promise((resolve) => {
@@ -243,7 +243,7 @@ export function listMachines(core: CoreCommand): Promise<string[] | undefined> {
       [...(core.args ?? []), 'machine', 'ls', '--json'],
       { cwd: os.homedir(), windowsHide: true, timeout: 15000, maxBuffer: 1024 * 1024 },
       (err, stdout) => {
-        // A panallel-core from before machines does not know the command.
+        // A diptych-core from before machines does not know the command.
         if (err) return resolve((err as { code?: unknown }).code === 2 ? [] : undefined);
         try {
           const list: unknown = JSON.parse(stdout);

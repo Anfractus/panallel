@@ -90,7 +90,7 @@ export function parseCommand(raw: string): Command | undefined {
       return { kind: 'delete' };
     case 'terminal':
     case 'term':
-      // 'local' is this computer; panallel-core keeps that name for it.
+      // 'local' is this computer; diptych-core keeps that name for it.
       if (!arg || arg === 'local') return { kind: 'terminal' };
       if (/^[a-z0-9][a-z0-9-]{0,31}$/.test(arg) && rest.length === 1) return { kind: 'terminal', machine: arg };
       return { kind: 'error', message: 'Usage: /terminal  or  /terminal <machine>' };

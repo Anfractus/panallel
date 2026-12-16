@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { paths } from '@panallel/protocol';
+import { paths } from '@diptych/protocol';
 import type { Chat, Credentials, StoredSettings } from './types.js';
 
 function ensureDir(dir: string) {
@@ -44,7 +44,7 @@ function setAside(file: string) {
     warnings.push(`${name} was damaged and has been set aside as ${path.basename(backup)}.`);
   } catch {
     blocked.add(file);
-    warnings.push(`${name} could not be read. Panallel will not change it; check it in ${path.dirname(file)}.`);
+    warnings.push(`${name} could not be read. Diptych will not change it; check it in ${path.dirname(file)}.`);
   }
 }
 

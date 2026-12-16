@@ -37,7 +37,7 @@ export function readToken(file: string): string | undefined {
  * The service signs (app nonce, service nonce); the app signs them the other way round.
  */
 export function proof(token: string, role: 'service' | 'app', first: string, second: string): string {
-  return createHmac('sha256', token).update(`panallel/${role}/${first}/${second}`).digest('hex');
+  return createHmac('sha256', token).update(`diptych/${role}/${first}/${second}`).digest('hex');
 }
 
 export function sameProof(given: unknown, expected: string): boolean {

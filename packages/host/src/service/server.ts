@@ -18,7 +18,7 @@ import {
   type ServiceStatus,
   type Settings,
   type SettingsPatch,
-} from '@panallel/protocol';
+} from '@diptych/protocol';
 import { login as signIn, logout as signOut } from '../auth/siwc.js';
 import { loadCredentials, loadSettings, saveCredentials, saveSettings, takeStoreWarnings } from '../core/store.js';
 import type { Credentials, ProviderId, StoredSettings } from '../core/types.js';
@@ -146,7 +146,7 @@ async function listenExclusive(server: net.Server, endpoint: string): Promise<vo
     if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || process.platform === 'win32') throw err;
   }
   // A Unix socket file is left behind when a service is killed. Replace it only if nobody answers.
-  if (await answers(endpoint)) throw Object.assign(new Error('Another Panallel service is already running.'), { code: 'EADDRINUSE' });
+  if (await answers(endpoint)) throw Object.assign(new Error('Another Diptych service is already running.'), { code: 'EADDRINUSE' });
   fs.unlinkSync(endpoint);
   await listen(server, endpoint);
 }
@@ -315,7 +315,7 @@ export class ChatService {
     }
     // Nothing new may start once replies are being stopped and saved.
     if (this.stopping) {
-      conn.fail(id, RpcErrorCode.Failed, 'The Panallel service is stopping.');
+      conn.fail(id, RpcErrorCode.Failed, 'The Diptych service is stopping.');
       return;
     }
     const handler = Object.hasOwn(this.handlers, msg.method) ? this.handlers[msg.method] : undefined;

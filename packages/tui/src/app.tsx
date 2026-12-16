@@ -18,7 +18,7 @@ import {
   type Settings,
   type SettingsPatch,
   type StreamPos,
-} from '@panallel/protocol';
+} from '@diptych/protocol';
 import { COMMAND_HELP, parseCommand, type Command } from './commands.js';
 import { newChatId, type ServiceLink } from './service.js';
 import { buildChatLines } from './render/chatLines.js';
@@ -272,8 +272,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       link.on('warning', ({ message }) => flash(message, 'error', 20000)),
       link.onStatus((status) => {
         if (status === 'lost') {
-          loginWaiterRef.current?.({ ok: false, message: 'Lost the connection to the Panallel service.' });
-          flash('Lost the connection to the Panallel service. Reconnecting…', 'error', 60000);
+          loginWaiterRef.current?.({ ok: false, message: 'Lost the connection to the Diptych service.' });
+          flash('Lost the connection to the Diptych service. Reconnecting…', 'error', 60000);
           return;
         }
         link.call('state.get', {}).then((st) => {
@@ -281,7 +281,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           setProviders(st.providers);
           setChats(st.chats);
           setBusyChats(new Set(st.streaming));
-          flash(st.warnings.length ? st.warnings.join(' ') : 'Reconnected to the Panallel service.', st.warnings.length ? 'error' : 'ok');
+          flash(st.warnings.length ? st.warnings.join(' ') : 'Reconnected to the Diptych service.', st.warnings.length ? 'error' : 'ok');
           const id = currentIdRef.current;
           if (st.chats.some((c) => c.id === id)) resync(id);
           else {

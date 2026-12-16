@@ -2,21 +2,21 @@
 
 **All your AI models in one fast, full-screen terminal app.**
 
-Panallel lets you chat with ChatGPT, DeepSeek and more without leaving your terminal. Switch models in a keystroke, watch replies stream in with full markdown and code highlighting, and see exactly what every message costs. Your keys stay on your machine, and requests go straight from your computer to the provider.
+Diptych lets you chat with ChatGPT, DeepSeek and more without leaving your terminal. Switch models in a keystroke, watch replies stream in with full markdown and code highlighting, and see exactly what every message costs. Your keys stay on your machine, and requests go straight from your computer to the provider.
 
-Panallel is built by [Anfractus](https://github.com/Anfractus).
+Diptych is built by [Anfractus](https://github.com/Anfractus).
 
-## Why Panallel
+## Why Diptych
 
-- **Replies keep going.** Close the window in the middle of a long answer and Panallel finishes it anyway. Open Panallel again and the full reply is waiting. You can also start a new chat while another reply is still being written.
-- **Your shell, right next to your chats.** Open a real terminal inside Panallel with `/terminal`. Programs in it keep running after you close Panallel, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer.
+- **Replies keep going.** Close the window in the middle of a long answer and Diptych finishes it anyway. Open Diptych again and the full reply is waiting. You can also start a new chat while another reply is still being written.
+- **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Programs in it keep running after you close Diptych, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer.
 - **Every model, one window.** DeepSeek, ChatGPT and the OpenAI API side by side. Press `ctrl+p` and pick another model mid-conversation.
 - **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed.
 - **Know what you spend.** Every pay-as-you-go reply shows its token count and cost, plus a running total for the chat. DeepSeek's peak and off-peak prices are applied automatically, and you can show costs in your own currency too.
 - **See the model think.** DeepSeek's thinking mode streams its reasoning live. Fold it away with `ctrl+r`, toggle thinking with `ctrl+t`, and set the effort to low, high or max.
 - **Made for the keyboard.** A chat list, a model picker and slash commands, all reachable without touching the mouse.
 - **Smooth, flicker-free rendering.** Synchronized output and a full-screen layout keep long, fast-streaming replies steady.
-- **Private by design.** Keys and sessions are stored locally in a file only your user can read. Panallel has no servers between you and the model.
+- **Private by design.** Keys and sessions are stored locally in a file only your user can read. Diptych has no servers between you and the model.
 
 ## Supported models
 
@@ -33,30 +33,30 @@ DeepSeek includes the latest `deepseek-flash` (V4.1 Flash) and the most capable 
 You need [Node.js](https://nodejs.org) 20.6 or newer.
 
 ```bash
-git clone https://github.com/Anfractus/Panallel.git
-cd Panallel
+git clone https://github.com/Anfractus/diptych.git
+cd Diptych
 npm install
 npm run build
-npm link        # makes the `panallel` command available everywhere
-panallel
+npm link        # makes the `diptych` command available everywhere
+diptych
 ```
 
 Prefer not to link? Run `npm start` from the project folder instead.
 
-Panallel runs in any modern terminal: Windows Terminal, iTerm2, kitty, WezTerm, GNOME Terminal and others.
+Diptych runs in any modern terminal: Windows Terminal, iTerm2, kitty, WezTerm, GNOME Terminal and others.
 
 ## Get started
 
 ### DeepSeek
 
 1. Create an API key at [platform.deepseek.com](https://platform.deepseek.com/api_keys) and add some balance.
-2. In Panallel, type `/key deepseek`, paste the key and press Enter.
+2. In Diptych, type `/key deepseek`, paste the key and press Enter.
 3. Start chatting. Press `ctrl+p` to switch models.
 
 ### ChatGPT (with your subscription)
 
 1. Type `/login chatgpt`. Your browser opens.
-2. Sign in with your ChatGPT account and allow Panallel to use your plan.
+2. Sign in with your ChatGPT account and allow Diptych to use your plan.
 3. Back in the terminal, your ChatGPT models are ready.
 
 Plan usage is available on ChatGPT Plus and Pro, and counts toward your plan's usage limits. You can check what's left at [chatgpt.com/settings/usage](https://chatgpt.com/settings/usage). To disconnect, type `/logout chatgpt`.
@@ -67,23 +67,23 @@ Type `/key openai`, paste a key from [platform.openai.com](https://platform.open
 
 ## Terminals
 
-Panallel can open real shell terminals next to your chats. Terminals are run by [panallel-core](https://github.com/Anfractus/panallel-core), a small program that keeps them alive in the background: close Panallel, even close your terminal window, and your builds, servers and agents keep running.
+Diptych can open real shell terminals next to your chats. Terminals are run by [diptych-core](https://github.com/Anfractus/diptych-core), a small program that keeps them alive in the background: close Diptych, even close your terminal window, and your builds, servers and agents keep running.
 
-1. Install panallel-core and make sure `panallel-core` is on your `PATH` (or set `PANALLEL_CORE` to its full path).
-2. In Panallel, type `/terminal`, or press `tab` and pick **+ New terminal**. The terminal opens in the folder you started Panallel from, running your usual shell.
+1. Install diptych-core and make sure `diptych-core` is on your `PATH` (or set `DIPTYCH_CORE` to its full path).
+2. In Diptych, type `/terminal`, or press `tab` and pick **+ New terminal**. The terminal opens in the folder you started Diptych from, running your usual shell.
 3. Everything you type goes to the terminal, `ctrl+c` included. Press `ctrl+]` to step back to the list, where `enter` opens a chat or another terminal and `x` closes the selected terminal.
 
-Scroll back with the mouse wheel or `shift+pgup` to see the terminal's whole history, including everything printed while Panallel was closed. Move with `↑ ↓ pgup pgdn`, press `esc` to return, or just keep typing: you are taken back and the key goes to the program.
+Scroll back with the mouse wheel or `shift+pgup` to see the terminal's whole history, including everything printed while Diptych was closed. Move with `↑ ↓ pgup pgdn`, press `esc` to return, or just keep typing: you are taken back and the key goes to the program.
 
 The mouse works the way you expect: click a terminal to type into it, click a chat or terminal in the list to open it, and programs that use the mouse, such as editors and system monitors, get your clicks and scrolls. While a terminal is on screen, hold `shift` as you drag to select text.
 
-Every terminal panallel-core is running shows up in the list, including ones you started from its own command line. When a program ends, its last screen stays readable until you close it.
+Every terminal diptych-core is running shows up in the list, including ones you started from its own command line. When a program ends, its last screen stays readable until you close it.
 
 **Back after a restart.** Restart your computer and your terminals are back in the list, with their names and folders. Shells open again by themselves. Other programs wait for you, marked `↻`: open one to see the exact command it would run, then press `enter` to run it again, or `s` to open a shell in its folder instead. Programs can ask to come back a certain way, such as an editor reopening the files you had open (with the OSC 7577 escape sequence), and nothing runs until you say so.
 
-**Your own servers.** Add a server once with panallel-core (`panallel-core machine add me@my-server`, see its README), and it gets a section of its own in the list, with its terminals and its own **+ New terminal**. You can also type `/terminal my-server`. These terminals run on the server itself, so builds and agents keep going even while your laptop is off, and everything here works the same way: history, the mouse, status marks, and coming back after the server restarts. Panallel talks to each server over a single SSH connection, however many of its terminals you have open. A server that cannot be reached is marked in the list, and Panallel keeps checking on it.
+**Your own servers.** Add a server once with diptych-core (`diptych-core machine add me@my-server`, see its README), and it gets a section of its own in the list, with its terminals and its own **+ New terminal**. You can also type `/terminal my-server`. These terminals run on the server itself, so builds and agents keep going even while your laptop is off, and everything here works the same way: history, the mouse, status marks, and coming back after the server restarts. Diptych talks to each server over a single SSH connection, however many of its terminals you have open. A server that cannot be reached is marked in the list, and Diptych keeps checking on it.
 
-**Know when an agent needs you.** Programs and coding agents that report their status (with the OSC 7501 escape sequence) show it right in Panallel: `◌` while they work, `✓` when they are done, `!` when they wait for your approval or answer, and `✗` when they fail. The terminal's title bar shows what they are doing, such as `working 40%: Building the app`. When a terminal in the background finishes, fails or starts waiting for you, Panallel tells you in the status bar and rings the bell, so you can get on with something else while your agents work.
+**Know when an agent needs you.** Programs and coding agents that report their status (with the OSC 7501 escape sequence) show it right in Diptych: `◌` while they work, `✓` when they are done, `!` when they wait for your approval or answer, and `✗` when they fail. The terminal's title bar shows what they are doing, such as `working 40%: Building the app`. When a terminal in the background finishes, fails or starts waiting for you, Diptych tells you in the status bar and rings the bell, so you can get on with something else while your agents work.
 
 ## Commands
 
@@ -122,33 +122,33 @@ Every terminal panallel-core is running shows up in the list, including ones you
 
 ## The background service
 
-Your chats, keys and sign-ins are handled by a small Panallel service that runs in the background on your computer. Every Panallel window connects to it, which is why a reply keeps going after you close the window, and why two windows show the same chats live.
+Your chats, keys and sign-ins are handled by a small Diptych service that runs in the background on your computer. Every Diptych window connects to it, which is why a reply keeps going after you close the window, and why two windows show the same chats live.
 
-You never have to manage it: Panallel starts it when needed, and it exits by itself after 30 minutes with no window open and nothing running. If you want to check on it:
+You never have to manage it: Diptych starts it when needed, and it exits by itself after 30 minutes with no window open and nothing running. If you want to check on it:
 
 ```bash
-panallel service status   # is it running, and is anything being written?
-panallel service stop     # stop it (replies in progress are saved first)
+diptych service status   # is it running, and is anything being written?
+diptych service stop     # stop it (replies in progress are saved first)
 ```
 
 The service only accepts connections from your own user account on this computer.
 
 ## Your data
 
-Everything Panallel stores lives in one folder on your computer:
+Everything Diptych stores lives in one folder on your computer:
 
-- Windows: `%APPDATA%\panallel\Config\`
-- macOS: `~/Library/Preferences/panallel/`
-- Linux: `~/.config/panallel/`
+- Windows: `%APPDATA%\diptych\Config\`
+- macOS: `~/Library/Preferences/diptych/`
+- Linux: `~/.config/diptych/`
 
-`settings.json` holds your preferences, `credentials.json` holds your keys and ChatGPT session (readable only by your user), and `chats/` holds your conversations. `service-token` lets Panallel windows prove to the background service that they belong to you, and `service.log` records when the service starts and stops (never your messages or keys). Set `PANALLEL_HOME` to use a different folder.
+`settings.json` holds your preferences, `credentials.json` holds your keys and ChatGPT session (readable only by your user), and `chats/` holds your conversations. `service-token` lets Diptych windows prove to the background service that they belong to you, and `service.log` records when the service starts and stops (never your messages or keys). Set `DIPTYCH_HOME` to use a different folder.
 
-If one of these files is ever damaged, Panallel never overwrites it. It moves the file aside as `<name>.corrupt-<time>`, tells you where it went, and starts fresh, so your keys and chats can always be recovered.
+If one of these files is ever damaged, Diptych never overwrites it. It moves the file aside as `<name>.corrupt-<time>`, tells you where it went, and starts fresh, so your keys and chats can always be recovered.
 
 ## Roadmap
 
-- [ ] **Panallel for desktop** on Windows, macOS and Linux, with two sides: **Chat** for conversations and **Code** for terminals and coding agents
-- [x] Real shell terminals inside Panallel, powered by [panallel-core](https://github.com/Anfractus/panallel-core)
+- [ ] **Diptych for desktop** on Windows, macOS and Linux, with two sides: **Chat** for conversations and **Code** for terminals and coding agents
+- [x] Real shell terminals inside Diptych, powered by [diptych-core](https://github.com/Anfractus/diptych-core)
 - [x] Chats that keep running after you close the window
 - [ ] Coding agents that keep running after you close the window. Start a chat in your terminal and pick it up in the desktop app
 - [ ] See what your agents changed: a file tree, a file viewer and side-by-side diffs
@@ -176,19 +176,19 @@ The project is a set of packages:
 |---|---|
 | `packages/protocol` | The messages the service and the apps exchange, plus shared types |
 | `packages/host` | The background chat service: models, keys, sign-in and chat history |
-| `packages/tui` | The `panallel` terminal app |
+| `packages/tui` | The `diptych` terminal app |
 
-The tests never call the real APIs, and talk to a stand-in for panallel-core. To also test against the real one, point `PANALLEL_CORE` at it:
+The tests never call the real APIs, and talk to a stand-in for diptych-core. To also test against the real one, point `DIPTYCH_CORE` at it:
 
 ```bash
-PANALLEL_CORE=/path/to/panallel-core npm test
+DIPTYCH_CORE=/path/to/diptych-core npm test
 ```
 
 On macOS and Linux you can also drive the full interface in a virtual terminal and save screenshots of every step:
 
 ```bash
 pip install pyte pillow
-python3 test/tui_check.py /tmp/panallel-screens
+python3 test/tui_check.py /tmp/diptych-screens
 ```
 
 ## Contributing
@@ -199,6 +199,6 @@ Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBU
 
 Copyright 2026 Anfractus.
 
-Panallel is open source under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). The `packages/protocol` package, which apps use to talk to the Panallel service, is under the more permissive [Apache License 2.0](packages/protocol/LICENSE), so you can build your own apps and integrations on it.
+Diptych is open source under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). The `packages/protocol` package, which apps use to talk to the Diptych service, is under the more permissive [Apache License 2.0](packages/protocol/LICENSE), so you can build your own apps and integrations on it.
 
-"Panallel" and "Anfractus" are trademarks of Anfractus; see the [trademark policy](TRADEMARKS.md).
+"Diptych" and "Anfractus" are trademarks of Anfractus; see the [trademark policy](TRADEMARKS.md).

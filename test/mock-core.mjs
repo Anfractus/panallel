@@ -1,4 +1,4 @@
-// A stand-in for `panallel-core connect`, for tests. Each run is one connection;
+// A stand-in for `diptych-core connect`, for tests. Each run is one connection;
 // terminals are kept in a JSON file in MOCK_CORE_STATE so connections share them.
 // The "program" in each terminal is a tiny line echoer: typing `exit` ends it,
 // and `status <state> <message>` reports a status, as programs do with OSC 7501.
@@ -7,7 +7,7 @@
 // that came back after a restart; `terminal.resume` runs them again.
 // Machines are listed in machines.json; `--on <machine>` keeps that machine's
 // terminals in a folder of its own, and one marked `unreachable` fails like ssh;
-// one marked `noMux` stands for a panallel-core from before `connect --mux`.
+// one marked `noMux` stands for a diptych-core from before `connect --mux`.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,7 +25,7 @@ let machine;
 if (args[0] === '--on') {
   const m = machines.find((x) => x.name === args[1]);
   if (!m) {
-    process.stderr.write(`panallel-core: there is no machine named ${args[1]}\n`);
+    process.stderr.write(`diptych-core: there is no machine named ${args[1]}\n`);
     process.exit(2);
   }
   if (m.unreachable) {
@@ -44,14 +44,14 @@ if (args[0] === '--on') {
 // `connect --mux` carries several connections: each one is a run of this stand-in.
 const mux = args[0] === 'connect' && args.includes('--mux');
 if (args[0] !== 'connect') {
-  process.stderr.write('panallel-core: mock knows only `connect` and `machine ls --json`\n');
+  process.stderr.write('diptych-core: mock knows only `connect` and `machine ls --json`\n');
   process.exit(2);
 }
 const running = path.join(dir, 'running');
 const stateFile = path.join(dir, 'terminals.json');
 if (!mux && !fs.existsSync(running)) {
   if (args.includes('--no-start')) {
-    process.stderr.write('panallel-core: the panallel-core server is not running\n');
+    process.stderr.write('diptych-core: the diptych-core server is not running\n');
     process.exit(3);
   }
   fs.writeFileSync(running, '');
@@ -227,7 +227,7 @@ function serveMux() {
         child.stdin.on('error', () => undefined);
         child.on('close', (code) => {
           children.delete(stream);
-          const why = code === 3 ? { error: 'not-running', message: 'the panallel-core server is not running' } : undefined;
+          const why = code === 3 ? { error: 'not-running', message: 'the diptych-core server is not running' } : undefined;
           out(3, stream, why ? Buffer.from(JSON.stringify(why)) : undefined);
         });
       } else if (kind === 2) children.get(stream)?.stdin.write(payload);

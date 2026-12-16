@@ -1,12 +1,12 @@
 {
-  "name": "panallel",
+  "name": "diptych",
   "version": "0.1.0",
   "description": "Chat with ChatGPT, DeepSeek and more from one fast, full-screen terminal app",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
   "bin": {
-    "panallel": "packages/tui/dist/index.js"
+    "diptych": "packages/tui/dist/index.js"
   },
   "workspaces": [
     "packages/protocol",

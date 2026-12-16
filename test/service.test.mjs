@@ -75,13 +75,13 @@ const newId = () => `test-${Date.now().toString(36)}-${n++}`;
 
 before(async () => {
   mock = await startMock({ delayMs: 20 });
-  home = fs.mkdtempSync(path.join(os.tmpdir(), 'panallel-svc-'));
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'diptych-svc-'));
   env = {
     ...process.env,
-    PANALLEL_HOME: home,
-    PANALLEL_DEEPSEEK_BASE_URL: `${mock.base}/deepseek`,
-    PANALLEL_OPENAI_BASE_URL: `${mock.base}/v1`,
-    PANALLEL_OPENAI_AUTH_BASE: `${mock.base}/auth`,
+    DIPTYCH_HOME: home,
+    DIPTYCH_DEEPSEEK_BASE_URL: `${mock.base}/deepseek`,
+    DIPTYCH_OPENAI_BASE_URL: `${mock.base}/v1`,
+    DIPTYCH_OPENAI_AUTH_BASE: `${mock.base}/auth`,
   };
 });
 
@@ -257,7 +257,7 @@ test('Service: stops when asked, reports damaged files, and exits when idle', as
   await a.closed;
   await assert.rejects(ServiceClient.connect({ client: 'test', version: '0', root: home }), (e) => isNotRunning(e));
   fs.writeFileSync(path.join(home, 'chats', 'broken.json'), '{"id": "broken", "messa');
-  const child = startServiceProcess({ PANALLEL_SERVICE_IDLE_MS: '300' });
+  const child = startServiceProcess({ DIPTYCH_SERVICE_IDLE_MS: '300' });
   const exited = new Promise((r) => child.once('exit', r));
   const b = await connectOrStart({ client: 'test', version: '0', root: home, start: () => undefined });
   const st = await b.call('state.get', {});

@@ -1,6 +1,6 @@
-// A client for panallel-core, the program that runs and keeps terminals.
-// Each connection runs `panallel-core connect`, or is carried by one shared
-// `panallel-core connect --mux`; either checks that the server belongs to this
+// A client for diptych-core, the program that runs and keeps terminals.
+// Each connection runs `diptych-core connect`, or is carried by one shared
+// `diptych-core connect --mux`; either checks that the server belongs to this
 // user and relays bytes over standard input and output.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
@@ -9,7 +9,7 @@ import path from 'node:path';
 
 export const CORE_PROTOCOL = 1;
 
-/** A terminal as panallel-core describes it. */
+/** A terminal as diptych-core describes it. */
 export interface TerminalInfo {
   id: string;
   name?: string;
@@ -58,7 +58,7 @@ export interface ProgramStatus {
   since: number;
 }
 
-/** What panallel-core tells a subscribed connection. */
+/** What diptych-core tells a subscribed connection. */
 export type CoreEvent =
   | { event: 'terminal.started' | 'terminal.changed' | 'terminal.exited'; terminal: TerminalInfo }
   | { event: 'terminal.removed'; id: string }
@@ -73,7 +73,7 @@ export interface StartParams {
   labels?: Record<string, string>;
 }
 
-/** How to run panallel-core: the program and any arguments that come before `connect`. */
+/** How to run diptych-core: the program and any arguments that come before `connect`. */
 export interface CoreCommand {
   file: string;
   args?: string[];
@@ -92,14 +92,14 @@ export class CoreError extends Error {
 
 export const CoreErrorCode = { notFound: -32001, ended: -32002, startFailed: -32003, notWaiting: -32004 } as const;
 
-const EXE = process.platform === 'win32' ? 'panallel-core.exe' : 'panallel-core';
+const EXE = process.platform === 'win32' ? 'diptych-core.exe' : 'diptych-core';
 
 /**
- * Finds panallel-core: `PANALLEL_CORE` when set, otherwise the first match on PATH.
+ * Finds diptych-core: `DIPTYCH_CORE` when set, otherwise the first match on PATH.
  * Only absolute PATH entries are searched, so a copy in the current folder is never run.
  */
 export function findCore(env: NodeJS.ProcessEnv = process.env): CoreCommand | undefined {
-  const fromEnv = env.PANALLEL_CORE;
+  const fromEnv = env.DIPTYCH_CORE;
   if (fromEnv) return fs.existsSync(fromEnv) ? { file: path.resolve(fromEnv) } : undefined;
   for (const dir of (env.PATH ?? env.Path ?? '').split(path.delimiter)) {
     if (!dir || !path.isAbsolute(dir)) continue;
@@ -115,9 +115,9 @@ export function findCore(env: NodeJS.ProcessEnv = process.env): CoreCommand | un
 }
 
 export function coreMissingMessage(env: NodeJS.ProcessEnv = process.env): string {
-  return env.PANALLEL_CORE
-    ? `panallel-core was not found at ${env.PANALLEL_CORE} (set by PANALLEL_CORE).`
-    : 'Terminals need panallel-core. Install it and make sure it is on your PATH, or set PANALLEL_CORE to its path.';
+  return env.DIPTYCH_CORE
+    ? `diptych-core was not found at ${env.DIPTYCH_CORE} (set by DIPTYCH_CORE).`
+    : 'Terminals need diptych-core. Install it and make sure it is on your PATH, or set DIPTYCH_CORE to its path.';
 }
 
 // Attach frames: kind u8, length u32 little-endian, payload.
@@ -146,7 +146,7 @@ export function parseFrames(buf: Buffer): { frames: { kind: number; payload: Buf
   let at = 0;
   while (buf.length - at >= 5) {
     const len = buf.readUInt32LE(at + 1);
-    if (len > MAX_PAYLOAD) throw new CoreError('panallel-core sent a frame that is too large.', 'closed');
+    if (len > MAX_PAYLOAD) throw new CoreError('diptych-core sent a frame that is too large.', 'closed');
     if (buf.length - at - 5 < len) break;
     frames.push({ kind: buf[at]!, payload: buf.subarray(at + 5, at + 5 + len) });
     at += 5 + len;
@@ -171,18 +171,18 @@ interface Transport {
 /** How long a connection may linger after it was asked to end. */
 const LINGER_MS = 2000;
 
-/** The reason a `panallel-core` process ended, from its exit code and last line of errors. */
+/** The reason a `diptych-core` process ended, from its exit code and last line of errors. */
 function exitError(code: number | null, stderr: string): CoreError {
-  if (code === 3) return new CoreError('The panallel-core server is not running.', 'not-running');
-  const why = stderr.trim().split('\n').pop()?.trim().replace(/^panallel-core:\s*/, '');
-  return new CoreError(why ? `panallel-core: ${why}` : 'The connection to panallel-core was closed.', 'closed');
+  if (code === 3) return new CoreError('The diptych-core server is not running.', 'not-running');
+  const why = stderr.trim().split('\n').pop()?.trim().replace(/^diptych-core:\s*/, '');
+  return new CoreError(why ? `diptych-core: ${why}` : 'The connection to diptych-core was closed.', 'closed');
 }
 
 function spawnCore(cmd: CoreCommand, args: string[]): ChildProcessWithoutNullStreams {
   return spawn(cmd.file, [...(cmd.args ?? []), ...args], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, cwd: os.homedir() });
 }
 
-/** A connection of its own: one `panallel-core connect` process. */
+/** A connection of its own: one `diptych-core connect` process. */
 class ProcessTransport implements Transport {
   private child: ChildProcessWithoutNullStreams;
   private stderr = '';
@@ -199,7 +199,7 @@ class ProcessTransport implements Transport {
     });
     this.child.stdin.on('error', () => undefined);
     this.child.on('error', (err: NodeJS.ErrnoException) =>
-      this.finish(new CoreError(err.code === 'ENOENT' ? 'panallel-core could not be started: the file was not found.' : `panallel-core could not be started (${err.code ?? 'error'}).`, 'spawn')),
+      this.finish(new CoreError(err.code === 'ENOENT' ? 'diptych-core could not be started: the file was not found.' : `diptych-core could not be started (${err.code ?? 'error'}).`, 'spawn')),
     );
     this.child.on('close', (code) => this.finish(exitError(code, this.stderr)));
   }
@@ -240,7 +240,7 @@ class ProcessTransport implements Transport {
 // Frames of `connect --mux`: kind u8, stream u32 little-endian, length u32 little-endian, payload.
 export const MuxFrame = { open: 1, data: 2, close: 3 } as const;
 const MUX_HEADER = 9;
-/** The largest payload panallel-core accepts in one frame; longer writes are split. */
+/** The largest payload diptych-core accepts in one frame; longer writes are split. */
 const MUX_CHUNK = 64 * 1024;
 
 export function encodeMuxFrame(kind: number, stream: number, payload: Uint8Array = new Uint8Array()): Buffer {
@@ -258,7 +258,7 @@ export function parseMuxFrames(buf: Buffer): { frames: { kind: number; stream: n
   let at = 0;
   while (buf.length - at >= MUX_HEADER) {
     const len = buf.readUInt32LE(at + 5);
-    if (len > MAX_PAYLOAD) throw new CoreError('panallel-core sent a frame that is too large.', 'closed');
+    if (len > MAX_PAYLOAD) throw new CoreError('diptych-core sent a frame that is too large.', 'closed');
     if (buf.length - at - MUX_HEADER < len) break;
     frames.push({ kind: buf[at]!, stream: buf.readUInt32LE(at + 1), payload: buf.subarray(at + MUX_HEADER, at + MUX_HEADER + len) });
     at += MUX_HEADER + len;
@@ -267,7 +267,7 @@ export function parseMuxFrames(buf: Buffer): { frames: { kind: number; stream: n
 }
 
 /**
- * One `panallel-core connect --mux` process that carries many connections at
+ * One `diptych-core connect --mux` process that carries many connections at
  * once. For a machine, that is one SSH connection for all of them.
  */
 export class Mux {
@@ -289,11 +289,11 @@ export class Mux {
     });
     this.child.stdin.on('error', () => undefined);
     this.child.on('error', (err: NodeJS.ErrnoException) =>
-      this.finish(new CoreError(err.code === 'ENOENT' ? 'panallel-core could not be started: the file was not found.' : `panallel-core could not be started (${err.code ?? 'error'}).`, 'spawn')),
+      this.finish(new CoreError(err.code === 'ENOENT' ? 'diptych-core could not be started: the file was not found.' : `diptych-core could not be started (${err.code ?? 'error'}).`, 'spawn')),
     );
     this.child.on('close', (code) => {
-      // A panallel-core from before `--mux` does not know the option.
-      if (code === 2 && this.stderr.includes('--mux')) return this.finish(new CoreError('This panallel-core cannot carry several connections at once.', 'unsupported'));
+      // A diptych-core from before `--mux` does not know the option.
+      if (code === 2 && this.stderr.includes('--mux')) return this.finish(new CoreError('This diptych-core cannot carry several connections at once.', 'unsupported'));
       this.finish(exitError(code, this.stderr));
     });
   }
@@ -314,7 +314,7 @@ export class Mux {
     const id = this.nextStream++;
     const stream = new MuxStream(this, id);
     if (!this.open) {
-      stream.closed(this.closedError ?? new CoreError('The connection to panallel-core was closed.', 'closed'));
+      stream.closed(this.closedError ?? new CoreError('The connection to diptych-core was closed.', 'closed'));
       return stream;
     }
     this.streams.set(id, stream);
@@ -374,7 +374,7 @@ export class Mux {
   }
 }
 
-/** Why panallel-core closed a stream, from its CLOSE frame. */
+/** Why diptych-core closed a stream, from its CLOSE frame. */
 function closeError(payload: Buffer): CoreError {
   let reason: { error?: unknown; message?: unknown } = {};
   try {
@@ -382,9 +382,9 @@ function closeError(payload: Buffer): CoreError {
   } catch {
     // no reason given
   }
-  if (reason.error === 'not-running') return new CoreError('The panallel-core server is not running.', 'not-running');
-  if (typeof reason.message === 'string' && reason.message) return new CoreError(`panallel-core: ${reason.message}`, 'closed');
-  return new CoreError('The connection to panallel-core was closed.', 'closed');
+  if (reason.error === 'not-running') return new CoreError('The diptych-core server is not running.', 'not-running');
+  if (typeof reason.message === 'string' && reason.message) return new CoreError(`diptych-core: ${reason.message}`, 'closed');
+  return new CoreError('The connection to diptych-core was closed.', 'closed');
 }
 
 /** One connection carried by a Mux. */
@@ -408,7 +408,7 @@ class MuxStream implements Transport {
     if (this.done || this.ended) return;
     this.ended = true;
     this.mux.send(encodeMuxFrame(MuxFrame.close, this.id));
-    // panallel-core closes it back; don't wait for that forever.
+    // diptych-core closes it back; don't wait for that forever.
     const timer = setTimeout(() => this.kill(), LINGER_MS);
     timer.unref();
   }
@@ -418,7 +418,7 @@ class MuxStream implements Transport {
     if (!this.ended) this.mux.send(encodeMuxFrame(MuxFrame.close, this.id));
     this.ended = true;
     this.mux.forget(this.id);
-    this.closed(new CoreError('The connection to panallel-core was closed.', 'closed'));
+    this.closed(new CoreError('The connection to diptych-core was closed.', 'closed'));
   }
 
   onData(fn: (chunk: Buffer) => void): void {
@@ -517,7 +517,7 @@ class Connection {
     try {
       this.drain();
     } catch (err) {
-      this.finish(err instanceof CoreError ? err : new CoreError('panallel-core sent something unreadable.', 'closed'));
+      this.finish(err instanceof CoreError ? err : new CoreError('diptych-core sent something unreadable.', 'closed'));
       this.transport.kill();
     }
   }
@@ -532,7 +532,7 @@ class Connection {
       }
       const nl = this.buf.indexOf(0x0a);
       if (nl < 0) {
-        if (this.buf.length > MAX_LINE) throw new CoreError('panallel-core sent a message that is too large.', 'closed');
+        if (this.buf.length > MAX_LINE) throw new CoreError('diptych-core sent a message that is too large.', 'closed');
         return;
       }
       const line = this.buf.subarray(0, nl).toString('utf8');
@@ -565,10 +565,10 @@ class Connection {
   }
 
   protected async hello(): Promise<void> {
-    const r = await this.request<{ protocol: number }>('hello', { client: 'panallel' });
+    const r = await this.request<{ protocol: number }>('hello', { client: 'diptych' });
     if (r.protocol !== CORE_PROTOCOL) {
       this.close();
-      throw new CoreError('This version of panallel-core does not match this app. Update both to the same release.', 'closed');
+      throw new CoreError('This version of diptych-core does not match this app. Update both to the same release.', 'closed');
     }
   }
 }
@@ -607,7 +607,7 @@ export class CoreChannel extends Connection {
 
 /** A connection that hears about terminals as they start, change, end and go away. */
 export class EventStream extends Connection {
-  /** Subscribes, without starting the server. Fails on a panallel-core too old to send events. */
+  /** Subscribes, without starting the server. Fails on a diptych-core too old to send events. */
   static async open(target: CoreTarget, onEvent: (event: CoreEvent) => void): Promise<EventStream> {
     const stream = new EventStream(target, false);
     try {

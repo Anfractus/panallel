@@ -9,10 +9,10 @@ let mock, prov, siwc, pricing, store;
 
 before(async () => {
   mock = await startMock({ delayMs: 1 });
-  process.env.PANALLEL_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'panallel-test-'));
-  process.env.PANALLEL_DEEPSEEK_BASE_URL = `${mock.base}/deepseek`;
-  process.env.PANALLEL_OPENAI_BASE_URL = `${mock.base}/v1`;
-  process.env.PANALLEL_OPENAI_AUTH_BASE = `${mock.base}/auth`;
+  process.env.DIPTYCH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'diptych-test-'));
+  process.env.DIPTYCH_DEEPSEEK_BASE_URL = `${mock.base}/deepseek`;
+  process.env.DIPTYCH_OPENAI_BASE_URL = `${mock.base}/v1`;
+  process.env.DIPTYCH_OPENAI_AUTH_BASE = `${mock.base}/auth`;
   prov = await import('../packages/host/dist/providers/index.js');
   siwc = await import('../packages/host/dist/auth/siwc.js');
   pricing = await import('../packages/host/dist/core/pricing.js');
@@ -95,7 +95,7 @@ test('Sign in with ChatGPT: registration, PKCE, ID token verification', async ()
   });
   const q = new URL(authUrl).searchParams;
   assert.equal(q.get('client_id'), 'dynamic_agent_client');
-  assert.equal(q.get('agent_name_hint'), 'Panallel');
+  assert.equal(q.get('agent_name_hint'), 'Diptych');
   assert.equal(q.get('ext_agent_host_id'), 'urn:uuid:test-host');
   assert.equal(q.get('code_challenge_method'), 'S256');
   assert.match(q.get('redirect_uri'), /^http:\/\/127\.0\.0\.1:\d+\/auth\/callback$/);
@@ -195,7 +195,7 @@ test('DeepSeek pricing: full price at peak hours, half price otherwise', () => {
 
 // ---------- Data files ----------
 
-const home = () => process.env.PANALLEL_HOME;
+const home = () => process.env.DIPTYCH_HOME;
 const backups = (name) => fs.readdirSync(home()).filter((f) => f.startsWith(`${name}.corrupt-`));
 function resetHome() {
   for (const f of fs.readdirSync(home())) fs.rmSync(path.join(home(), f), { recursive: true, force: true });

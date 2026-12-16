@@ -24,7 +24,7 @@ export interface ConnectOptions {
   /** Which app is connecting, e.g. "tui". */
   client: string;
   version: string;
-  /** Data folder; defaults to the user's Panallel folder. */
+  /** Data folder; defaults to the user's Diptych folder. */
   root?: string;
   timeoutMs?: number;
 }
@@ -34,7 +34,7 @@ function openSocket(endpoint: string, timeoutMs: number): Promise<net.Socket> {
     const socket = net.createConnection(endpoint);
     const timer = setTimeout(() => {
       socket.destroy();
-      reject(new ServiceError('The Panallel service did not answer.', 'timeout'));
+      reject(new ServiceError('The Diptych service did not answer.', 'timeout'));
     }, timeoutMs);
     const onError = (err: Error) => {
       clearTimeout(timer);
@@ -73,7 +73,7 @@ export class ServiceClient {
     socket.on('error', () => undefined); // 'close' follows
     socket.on('close', () => {
       this.isClosed = true;
-      const err = new ServiceError('Lost the connection to the Panallel service.', 'closed');
+      const err = new ServiceError('Lost the connection to the Diptych service.', 'closed');
       for (const p of this.pending.values()) p.reject(err);
       this.pending.clear();
       for (const fn of this.closeFns) fn();
@@ -85,7 +85,7 @@ export class ServiceClient {
   static async connect(opts: ConnectOptions): Promise<ServiceClient> {
     const root = path.resolve(opts.root ?? paths.root);
     const token = readToken(path.join(root, 'service-token'));
-    if (!token) throw new ServiceError('The Panallel service is not running.', 'not_running');
+    if (!token) throw new ServiceError('The Diptych service is not running.', 'not_running');
     const timeoutMs = opts.timeoutMs ?? 5000;
     const socket = await openSocket(serviceEndpoint(root), timeoutMs);
     const client = new ServiceClient(socket);
@@ -95,7 +95,7 @@ export class ServiceClient {
       const hello = await client.call('hello', { protocol: PROTOCOL, client: opts.client, version: opts.version, nonce: mine });
       // Check the service before telling it anything else.
       if (!sameProof(hello.proof, proof(token, 'service', mine, hello.nonce))) {
-        throw new ServiceError('The Panallel service could not prove who it is, so the connection was closed.', 'untrusted');
+        throw new ServiceError('The Diptych service could not prove who it is, so the connection was closed.', 'untrusted');
       }
       await client.call('auth', { proof: proof(token, 'app', hello.nonce, mine) });
       client.info = hello;
@@ -113,7 +113,7 @@ export class ServiceClient {
   }
 
   call<M extends Method>(method: M, params: Methods[M]['params']): Promise<Methods[M]['result']> {
-    if (this.isClosed) return Promise.reject(new ServiceError('Not connected to the Panallel service.', 'closed'));
+    if (this.isClosed) return Promise.reject(new ServiceError('Not connected to the Diptych service.', 'closed'));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
@@ -155,7 +155,7 @@ export class ServiceClient {
       const p = this.pending.get(msg.id);
       if (!p) return;
       this.pending.delete(msg.id);
-      if (msg.error) p.reject(new ServiceError(String(msg.error.message ?? 'The Panallel service returned an error.'), msg.error.code ?? 'error'));
+      if (msg.error) p.reject(new ServiceError(String(msg.error.message ?? 'The Diptych service returned an error.'), msg.error.code ?? 'error'));
       else p.resolve(msg.result);
       return;
     }
@@ -191,7 +191,7 @@ export async function connectOrStart(opts: StartOptions): Promise<ServiceClient>
       if (!isNotRunning(err)) throw err;
       if (Date.now() > deadline) {
         const log = path.join(opts.root ?? paths.root, 'service.log');
-        throw new ServiceError(`The Panallel service did not start. Details may be in ${log}.`, 'start_failed');
+        throw new ServiceError(`The Diptych service did not start. Details may be in ${log}.`, 'start_failed');
       }
     }
   }

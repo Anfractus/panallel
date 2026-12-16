@@ -1,4 +1,4 @@
-import { PROVIDER_ORDER, type ProviderStatus } from '@panallel/protocol';
+import { PROVIDER_ORDER, type ProviderStatus } from '@diptych/protocol';
 import type { ChatGptRecord, Credentials, ModelInfo, ProviderId, StreamEvent, StreamRequest } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
 import { ensureFresh } from '../auth/siwc.js';

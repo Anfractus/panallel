@@ -1,13 +1,13 @@
-# Contributing to Panallel
+# Contributing to Diptych
 
-Thank you for helping make Panallel better. Panallel grows with its community:
+Thank you for helping make Diptych better. Diptych grows with its community:
 bug reports, ideas, documentation fixes and code are all welcome.
 
 ## Ways to help
 
 - **Report a bug.** Open an issue with what you did, what you expected and what
   happened instead. Include your operating system, your terminal and the output
-  of `panallel --version`.
+  of `diptych --version`.
 - **Suggest an idea.** Open an issue and describe the problem you want solved.
 - **Send a pull request.** Small fixes can go straight to a pull request. For
   bigger changes, open an issue first so we can agree on the approach before you
@@ -18,8 +18,8 @@ bug reports, ideas, documentation fixes and code are all welcome.
 You need [Node.js](https://nodejs.org) 20.6 or newer.
 
 ```bash
-git clone https://github.com/Anfractus/Panallel.git
-cd Panallel
+git clone https://github.com/Anfractus/diptych.git
+cd Diptych
 npm install
 npm test        # builds every package and runs the tests
 ```
@@ -27,7 +27,7 @@ npm test        # builds every package and runs the tests
 The tests run against local stand-ins and never call the real model APIs.
 `npm start` opens the app; it is full-screen, so run it in a terminal window of
 its own. The [README](README.md#development) explains how the packages fit
-together and how to test with the real panallel-core.
+together and how to test with the real diptych-core.
 
 ## Guidelines
 
@@ -60,8 +60,8 @@ vulnerability**.
 
 ## License
 
-Panallel is licensed under the
+Diptych is licensed under the
 [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only), except
 `packages/protocol`, which is under the
-[Apache License 2.0](packages/protocol/LICENSE). The Panallel name and logo are
+[Apache License 2.0](packages/protocol/LICENSE). The Diptych name and logo are
 covered by the [trademark policy](TRADEMARKS.md).

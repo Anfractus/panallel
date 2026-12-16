@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { paths } from '@panallel/protocol';
+import { paths } from '@diptych/protocol';
 
 const MAX_LOG_BYTES = 1_000_000;
 

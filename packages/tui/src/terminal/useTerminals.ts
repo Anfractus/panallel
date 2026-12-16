@@ -98,7 +98,7 @@ export function useTerminals(opts: TerminalsOptions) {
   const core = useMemo(() => findCore(), []);
   const { stdin } = useStdin();
   const { stdout } = useStdout();
-  // One link per panallel-core: '' for this computer, then each machine by name.
+  // One link per diptych-core: '' for this computer, then each machine by name.
   const links = useRef(new Map<string, CoreLink>());
   const [linksVersion, setLinksVersion] = useState(0);
   // Per link and terminal, the newest status already seen, so each one is told once.
@@ -113,7 +113,7 @@ export function useTerminals(opts: TerminalsOptions) {
   const [frame, setFrame] = useState(0);
   const attRef = useRef<Attachment | null>(null);
   const screenRef = useRef<TermScreen | null>(null);
-  // History shown in place of the live screen, read from panallel-core.
+  // History shown in place of the live screen, read from diptych-core.
   const historyRef = useRef<TermScreen | null>(null);
   const historySeq = useRef(0);
   const historyBusy = useRef(false);
@@ -384,7 +384,7 @@ export function useTerminals(opts: TerminalsOptions) {
       if (machine && !linkFor(machine)) await loadMachines();
       const link = linkFor(machine);
       if (!link) {
-        optsRef.current.onMessage(`There is no machine named ${machine}. Add one with: panallel-core machine add user@host`, 'error');
+        optsRef.current.onMessage(`There is no machine named ${machine}. Add one with: diptych-core machine add user@host`, 'error');
         return false;
       }
       try {

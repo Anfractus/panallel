@@ -4,7 +4,7 @@ import { ProviderError } from '../core/types.js';
 import { deepseekCost } from '../core/pricing.js';
 import { toProviderError } from './errors.js';
 
-const BASE_URL = process.env.PANALLEL_DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com';
+const BASE_URL = process.env.DIPTYCH_DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com';
 
 /** Known models. New models returned by the API are added to the list automatically. */
 const KNOWN: ModelInfo[] = [

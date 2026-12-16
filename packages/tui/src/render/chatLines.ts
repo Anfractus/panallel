@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { PROVIDERS, formatCost, type ChatMessage, type LocalCurrency } from '@panallel/protocol';
+import { PROVIDERS, formatCost, type ChatMessage, type LocalCurrency } from '@diptych/protocol';
 import { renderMarkdown, wrapLines } from './markdown.js';
 
 export interface LineOptions {

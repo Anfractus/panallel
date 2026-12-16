@@ -1,7 +1,7 @@
 {
-  "name": "@panallel/host",
+  "name": "@diptych/host",
   "version": "0.1.0",
-  "description": "The Panallel chat service: models, keys, sign-in and chat history",
+  "description": "The Diptych chat service: models, keys, sign-in and chat history",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "./main": "./dist/main.js"
   },
   "dependencies": {
-    "@panallel/protocol": "0.1.0",
+    "@diptych/protocol": "0.1.0",
     "jose": "^6.3.1",
     "openai": "^7.74.0"
   }
