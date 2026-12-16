@@ -69,7 +69,7 @@ Type `/key openai`, paste a key from [platform.openai.com](https://platform.open
 
 Diptych can open real shell terminals next to your chats. Terminals are run by [diptych-core](https://github.com/Anfractus/diptych-core), a small program that keeps them alive in the background: close Diptych, even close your terminal window, and your builds, servers and agents keep running.
 
-1. Install diptych-core and make sure `diptych-core` is on your `PATH` (or set `DIPTYCH_CORE` to its full path).
+1. [Download diptych-core](https://github.com/Anfractus/diptych-core/releases/latest) for your system and put it on your `PATH` (or set `DIPTYCH_CORE` to its full path).
 2. In Diptych, type `/terminal`, or press `tab` and pick **+ New terminal**. The terminal opens in the folder you started Diptych from, running your usual shell.
 3. Everything you type goes to the terminal, `ctrl+c` included. Press `ctrl+]` to step back to the list, where `enter` opens a chat or another terminal and `x` closes the selected terminal.
 
