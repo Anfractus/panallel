@@ -143,6 +143,11 @@ test('Keys and preferences from the settings window are checked', () => {
   assert.deepEqual(check.preferencesPatch({ systemPrompt: 'Be brief.', effort: 'max' }), { systemPrompt: 'Be brief.', effort: 'max' });
   assert.deepEqual(check.preferencesPatch({ currency: { code: ' eur', rate: 0.92 } }), { currency: { code: 'EUR', rate: 0.92 } });
   assert.deepEqual(check.preferencesPatch({ currency: null }), { currency: null });
+  assert.deepEqual(check.preferencesPatch({ budget: 40 }), { budget: 40 });
+  assert.deepEqual(check.preferencesPatch({ budget: null }), { budget: null });
+  for (const budget of [0, -1, '40', NaN, 2e9]) assert.throws(() => check.preferencesPatch({ budget }), check.BadRequest, String(budget));
+  for (const p of ['overview', 'accounts', 'costs', 'chats', 'appearance']) assert.equal(check.settingsPage(p), p);
+  for (const p of ['', 'Overview', 'keys', '#accounts', null, 1]) assert.throws(() => check.settingsPage(p), check.BadRequest, String(p));
   // Only these: the model and provider are chosen in the main window.
   for (const bad of [{ provider: 'chatgpt' }, { effort: 'huge' }, { currency: { code: 'EURO', rate: 1 } }, { currency: { code: 'EUR', rate: -1 } }, { systemPrompt: 3 }, []]) {
     assert.throws(() => check.preferencesPatch(bad), check.BadRequest);
@@ -177,12 +182,14 @@ test('Keys and sign-in pick the provider to use, as the terminal app does', asyn
       calls.push(method);
       return answers[method](params);
     },
+    '1.2.3',
     { openUrl: (u) => opened.push(u), changed: () => changes++, warnings: (w) => warnings.push(...w) },
   );
 
   // Warnings go to the main window, once.
   const first = await accounts.state();
   assert.equal(first.signingIn, false);
+  assert.equal(first.version, '1.2.3');
   assert.deepEqual(warnings, ['Your settings file was damaged.']);
   await accounts.state();
   assert.equal(warnings.length, 1);

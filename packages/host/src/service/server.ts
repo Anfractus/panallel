@@ -106,6 +106,14 @@ function validatePatch(v: unknown): SettingsPatch {
         out.currency = { code, rate };
         break;
       }
+      case 'budget':
+        if (val === null) {
+          out.budget = null;
+          break;
+        }
+        if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0 || val > 1e9) throw invalid('budget must be an amount above zero.');
+        out.budget = val;
+        break;
       default:
         throw invalid(`Unknown setting: ${key}`);
     }
@@ -384,6 +392,7 @@ export class ChatService {
     },
     'models.list': (p) => listModels(providerId(obj(p).provider), this.creds, (c) => this.saveRefreshed(c)),
     'chat.list': () => this.chats.list(),
+    'usage.summary': () => this.chats.usage(),
     'chat.get': (p) => this.chats.snapshot(chatId(obj(p).id)),
     'chat.send': (p) => {
       const o = obj(p);
@@ -443,7 +452,7 @@ export class ChatService {
   private setSettings(patch: SettingsPatch): Settings {
     const next: StoredSettings = { ...this.settings };
     for (const [key, value] of Object.entries(patch)) {
-      if (key === 'currency' && value === null) delete next.currency;
+      if ((key === 'currency' || key === 'budget') && value === null) delete next[key];
       else (next as unknown as Record<string, unknown>)[key] = value;
     }
     saveSettings(next);

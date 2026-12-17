@@ -1,4 +1,4 @@
-// The settings window's only door to the main process. It alone may save
+// The settings page's only door to the main process. It alone may save
 // keys and sign in; the main window's door has none of this. Runs sandboxed,
 // so it is CommonJS and may load nothing but Electron's own modules.
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
@@ -22,12 +22,21 @@ const api: SettingsApi = {
       ipcRenderer.removeListener('settings:changed', handler);
     };
   },
+  onPage: (fn) => {
+    const handler = (_e: IpcRendererEvent, page: unknown) => fn(page as never);
+    ipcRenderer.on('settings:page', handler);
+    return () => {
+      ipcRenderer.removeListener('settings:page', handler);
+    };
+  },
   setKey: (provider, key) => invoke('settings:key', provider, key),
   signIn: () => invoke('settings:sign-in'),
   cancelSignIn: () => invoke('settings:cancel-sign-in'),
   signOut: () => invoke('settings:sign-out'),
   save: (patch) => invoke('settings:save', patch),
+  usage: () => invoke('settings:usage'),
   openLink: (url) => ipcRenderer.send('settings:open-link', url),
+  close: () => ipcRenderer.send('settings:close'),
   setWindowTheme: (theme) => ipcRenderer.send('settings:window-theme', theme),
 };
 

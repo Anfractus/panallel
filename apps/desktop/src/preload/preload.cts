@@ -56,7 +56,9 @@ const api: DiptychApi = {
   onNotice: (fn) => listen('notice', fn),
   openLink: (url) => ipcRenderer.send('open-link', url),
   copy: (text) => ipcRenderer.send('copy', text),
-  openSettings: () => ipcRenderer.send('settings:open'),
+  openSettings: (page) => (page ? ipcRenderer.send('settings:open', page) : ipcRenderer.send('settings:open')),
+  closeSettings: () => ipcRenderer.send('settings:close'),
+  onSettings: (fn) => listen('settings:shown', fn),
   setWindowTheme: (theme) => ipcRenderer.send('window:theme', theme),
 };
 

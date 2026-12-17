@@ -1,7 +1,8 @@
-// The desktop app's main process: the main window, a settings window, and
-// everything that needs Node (the chat service, diptych-core). Both pages run
-// sandboxed, without Node, and may only send the requests in checks.ts; keys
-// and sign-in are taken only from the settings window.
+// The desktop app's main process: the main window, the settings shown over
+// it as a page of their own, and everything that needs Node (the chat
+// service, diptych-core). Both pages run sandboxed, without Node, and may
+// only send the requests in checks.ts; keys and sign-in are taken only from
+// the settings page.
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -16,7 +17,9 @@ import {
   protocol,
   session,
   shell,
+  WebContentsView,
   type BrowserWindowConstructorOptions,
+  type Rectangle,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   type WebContents,
@@ -26,7 +29,7 @@ import { cleanText, describeActivity } from '@diptych/client/terminal/activity.j
 import { terminalName } from '@diptych/client/terminal/names.js';
 import type { ProgramStatus } from '@diptych/client/terminal/core.js';
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
-import { TITLEBAR_HEIGHT, type Tone, type WindowTheme } from '../shared/api.js';
+import { TITLEBAR_HEIGHT, type SettingsPageId, type Tone, type WindowTheme } from '../shared/api.js';
 import { Accounts } from './accounts.js';
 import { ChatBridge } from './chat.js';
 import { FilesHub } from './files.js';
@@ -86,7 +89,13 @@ app.enableSandbox();
 app.setAppUserModelId('dev.anfractus.diptych');
 
 let win: BrowserWindow | null = null;
-let settingsWin: BrowserWindow | null = null;
+/**
+ * Settings: a page of its own, shown over the main window's page. It is
+ * drawn inside the window but stays a separate page with its own way to the
+ * main process: the main window's page can neither reach its requests nor
+ * draw over it.
+ */
+let settingsView: WebContentsView | null = null;
 let lastAlert = 0;
 
 function send(channel: string, payload: unknown): void {
@@ -123,7 +132,7 @@ const chat = new ChatBridge(
   },
 );
 
-const accounts = new Accounts((method, params) => chat.request(method, params), {
+const accounts = new Accounts((method, params) => chat.request(method, params), app.getVersion(), {
   openUrl: openExternal,
   changed: () => pushAccounts(),
   warnings: (list) => {
@@ -131,16 +140,16 @@ const accounts = new Accounts((method, params) => chat.request(method, params), 
   },
 });
 
-/** The settings window hears of changes to keys, sign-in and settings, gathered into one update. */
+/** The settings hear of changes to keys, sign-in and settings, gathered into one update. */
 let pushQueued = false;
 function pushAccounts(): void {
-  if (pushQueued || !settingsWin || settingsWin.isDestroyed()) return;
+  if (pushQueued || !settingsView) return;
   pushQueued = true;
   queueMicrotask(() => {
     pushQueued = false;
     accounts.state().then(
       (state) => {
-        if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('settings:changed', state);
+        if (settingsView) settingsView.webContents.send('settings:changed', state);
       },
       () => undefined,
     );
@@ -174,11 +183,21 @@ function onActivity(t: Term, status: ProgramStatus, shown: boolean): void {
   n.show();
 }
 
-/** The canvas and its ink in each theme, as styles.css has them. */
-const WINDOW_COLORS: Record<WindowTheme, { color: string; symbolColor: string }> = {
-  light: { color: '#fafafa', symbolColor: '#383838' },
-  dark: { color: '#1f1f1f', symbolColor: '#c2c2c2' },
+/**
+ * The canvas and its ink in each theme, as styles.css has them, and the
+ * canvas under the page's dimming while the settings are open: the window's
+ * buttons dim with it, their symbols do not.
+ */
+const WINDOW_COLORS: Record<WindowTheme, { color: string; dimmed: string; symbolColor: string }> = {
+  light: { color: '#fafafa', dimmed: '#a2a2a2', symbolColor: '#383838' },
+  dark: { color: '#1f1f1f', dimmed: '#0f0f0f', symbolColor: '#c2c2c2' },
 };
+
+/** The system's window buttons, drawn in the page's colors. */
+function buttons(theme: WindowTheme): { color: string; symbolColor: string; height: number } {
+  const c = WINDOW_COLORS[theme];
+  return { color: settingsView ? c.dimmed : c.color, symbolColor: c.symbolColor, height: TITLEBAR_HEIGHT };
+}
 
 /** The theme the last page asked for; a new window starts in it. */
 let windowTheme: WindowTheme = 'light';
@@ -191,16 +210,18 @@ function frame(): BrowserWindowConstructorOptions {
   const colors = WINDOW_COLORS[windowTheme];
   const icon = process.platform === 'linux' && existsSync(ICON) ? { icon: ICON } : {};
   if (process.platform === 'darwin') return { backgroundColor: colors.color, titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 16 } };
-  return { ...icon, backgroundColor: colors.color, titleBarStyle: 'hidden', titleBarOverlay: { ...colors, height: TITLEBAR_HEIGHT } };
+  return { ...icon, backgroundColor: colors.color, titleBarStyle: 'hidden', titleBarOverlay: buttons(windowTheme) };
 }
+
+/** The settings' own background in each theme, as styles.css has it. */
+const SETTINGS_COLORS: Record<WindowTheme, string> = { light: '#ffffff', dark: '#1f1f1f' };
 
 /** Draws a window's buttons and background in the page's theme. */
 function paintFrame(w: BrowserWindow | null, theme: WindowTheme): void {
   windowTheme = theme;
   if (!w || w.isDestroyed()) return;
-  const colors = WINDOW_COLORS[theme];
-  w.setBackgroundColor(colors.color);
-  if (process.platform !== 'darwin') w.setTitleBarOverlay({ ...colors, height: TITLEBAR_HEIGHT });
+  w.setBackgroundColor(WINDOW_COLORS[theme].color);
+  if (process.platform !== 'darwin') w.setTitleBarOverlay(buttons(theme));
 }
 
 type Sender = IpcMainInvokeEvent | IpcMainEvent;
@@ -217,9 +238,11 @@ function trusted(e: Sender): boolean {
   return fromPage(e, win, '');
 }
 
-/** Keys and sign-in are taken only from the settings window. */
+/** Keys and sign-in are taken only from the settings page, in its own view. */
 function fromSettings(e: Sender): boolean {
-  return fromPage(e, settingsWin, SETTINGS_PAGE);
+  const frame = e.senderFrame;
+  if (!settingsView || !frame || e.sender !== settingsView.webContents || frame !== e.sender.mainFrame) return false;
+  return frame.url.startsWith(`${ORIGIN}/${SETTINGS_PAGE}`) || (DEV_URL !== undefined && frame.url.startsWith(`${DEV_URL}/${SETTINGS_PAGE}`));
 }
 
 /** A request that wants an answer. Errors go back as text; the window shows them. */
@@ -303,18 +326,21 @@ function registerRequests(): void {
 
   listen('open-link', (url) => openExternal(url));
   listen('copy', (value) => clipboard.writeText(check.text(value)));
-  listen('settings:open', () => openSettings());
+  listen('settings:open', (page) => openSettings(page === undefined ? undefined : check.settingsPage(page)));
   listen('window:theme', (theme) => paintFrame(win, check.windowTheme(theme)));
 
-  // The settings window, and nothing else.
+  // The settings page, and nothing else.
   handle('settings:state', () => accounts.state(), fromSettings);
   handle('settings:key', (provider, key) => accounts.setKey(check.keyProvider(provider), check.apiKey(key)), fromSettings);
   handle('settings:sign-in', () => accounts.signIn(), fromSettings);
   handle('settings:cancel-sign-in', () => accounts.cancelSignIn(), fromSettings);
   handle('settings:sign-out', () => accounts.signOut(), fromSettings);
   handle('settings:save', (patch) => accounts.save(check.preferencesPatch(patch)), fromSettings);
+  handle('settings:usage', () => accounts.usage(), fromSettings);
   listen('settings:open-link', (url) => openExternal(url), fromSettings);
-  listen('settings:window-theme', (theme) => paintFrame(settingsWin, check.windowTheme(theme)), fromSettings);
+  listen('settings:window-theme', (theme) => settingsView?.setBackgroundColor(SETTINGS_COLORS[check.windowTheme(theme)]), fromSettings);
+  // Either page may close the settings.
+  listen('settings:close', () => closeSettings(), (e) => trusted(e) || fromSettings(e));
 }
 
 /** Serves the page's own files, and nothing outside their folder. */
@@ -353,32 +379,58 @@ function guardContents(contents: WebContents): void {
 }
 
 /** Developer tools while developing only. */
-function devTools(w: BrowserWindow): void {
+function devTools(contents: WebContents): void {
   if (app.isPackaged) return;
-  w.webContents.on('before-input-event', (e, input) => {
+  contents.on('before-input-event', (e, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') {
-      w.webContents.toggleDevTools();
+      contents.toggleDevTools();
       e.preventDefault();
     }
   });
 }
 
-/** Keys, sign-in and preferences, in a window of their own. */
-function openSettings(): void {
-  if (settingsWin && !settingsWin.isDestroyed()) {
-    if (settingsWin.isMinimized()) settingsWin.restore();
-    settingsWin.focus();
+/** How large the settings are at most, and the room kept around them. */
+const SETTINGS_SIZE = { width: 1024, height: 820, side: 48, bottom: 44 };
+const SETTINGS_RADIUS = 14;
+
+/** Where the settings sit: below the top row, in the middle of the window. */
+function settingsBounds(): Rectangle {
+  const [w, h] = win && !win.isDestroyed() ? win.getContentSize() : [0, 0];
+  const width = Math.max(0, Math.min(SETTINGS_SIZE.width, w - 2 * SETTINGS_SIZE.side));
+  const room = Math.max(0, h - TITLEBAR_HEIGHT - SETTINGS_SIZE.bottom);
+  const height = Math.min(SETTINGS_SIZE.height, room);
+  return { x: Math.round((w - width) / 2), y: TITLEBAR_HEIGHT + Math.round((room - height) / 2), width, height };
+}
+
+/** Tells the main window's page where the settings are, or that they are closed, so it can dim itself. */
+let buttonsDimmed = false;
+
+function sayWhereSettingsAre(): void {
+  if (!win || win.isDestroyed()) return;
+  if (process.platform !== 'darwin' && buttonsDimmed !== Boolean(settingsView)) {
+    buttonsDimmed = Boolean(settingsView);
+    win.setTitleBarOverlay(buttons(windowTheme));
+  }
+  win.webContents.send('settings:shown', settingsView ? { ...settingsBounds(), radius: SETTINGS_RADIUS } : null);
+}
+
+function placeSettings(): void {
+  if (!settingsView) return;
+  settingsView.setBounds(settingsBounds());
+  sayWhereSettingsAre();
+}
+
+/** Keys, sign-in, preferences and usage, over the main window, where they stay until closed. */
+function openSettings(page?: SettingsPageId): void {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+  if (settingsView) {
+    if (page) settingsView.webContents.send('settings:page', page);
+    settingsView.webContents.focus();
     return;
   }
-  const w = new BrowserWindow({
-    width: 640,
-    height: 720,
-    minWidth: 480,
-    minHeight: 420,
-    title: 'Settings',
-    ...frame(),
-    show: false,
-    parent: win && !win.isDestroyed() ? win : undefined,
+  const view = new WebContentsView({
     webPreferences: {
       preload: SETTINGS_PRELOAD,
       contextIsolation: true,
@@ -388,13 +440,33 @@ function openSettings(): void {
       spellcheck: false,
     },
   });
-  settingsWin = w;
-  w.once('ready-to-show', () => w.show());
-  w.on('closed', () => {
-    if (settingsWin === w) settingsWin = null;
+  settingsView = view;
+  view.setBackgroundColor(SETTINGS_COLORS[windowTheme]);
+  view.setBorderRadius(SETTINGS_RADIUS);
+  win.contentView.addChildView(view);
+  placeSettings();
+  view.webContents.once('did-finish-load', () => {
+    if (settingsView === view) view.webContents.focus();
   });
-  devTools(w);
-  void w.loadURL(DEV_URL ? `${DEV_URL}/${SETTINGS_PAGE}` : `${ORIGIN}/${SETTINGS_PAGE}`);
+  // Gone some other way (it crashed, or was closed from outside): the window is the main page's again.
+  view.webContents.once('destroyed', () => {
+    if (settingsView === view) closeSettings();
+  });
+  devTools(view.webContents);
+  const at = page ? `#${page}` : '';
+  void view.webContents.loadURL(DEV_URL ? `${DEV_URL}/${SETTINGS_PAGE}${at}` : `${ORIGIN}/${SETTINGS_PAGE}${at}`);
+}
+
+function closeSettings(): void {
+  const view = settingsView;
+  if (!view) return;
+  settingsView = null;
+  if (win && !win.isDestroyed()) {
+    win.contentView.removeChildView(view);
+    win.webContents.focus();
+  }
+  if (!view.webContents.isDestroyed()) view.webContents.close();
+  sayWhereSettingsAre();
 }
 
 function createWindow(): void {
@@ -417,17 +489,21 @@ function createWindow(): void {
     },
   });
   win.once('ready-to-show', () => win?.show());
+  win.on('resize', placeSettings);
+  // A page loaded again dims itself again while the settings are open.
+  win.webContents.on('did-finish-load', sayWhereSettingsAre);
   // A page loaded again starts with nothing on screen.
   win.webContents.on('did-start-loading', () => {
     hub?.detach();
     files?.close();
   });
   win.on('closed', () => {
+    closeSettings();
     win = null;
     hub?.detach();
     files?.close();
   });
-  devTools(win);
+  devTools(win.webContents);
   void win.loadURL(DEV_URL ? `${DEV_URL}/` : `${ORIGIN}/index.html`);
 }
 

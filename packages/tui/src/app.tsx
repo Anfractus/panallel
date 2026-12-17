@@ -158,10 +158,12 @@ function applyDelta(c: Chat, d: Events['chat.delta']): Chat {
 }
 
 function applyPatch(s: Settings, patch: SettingsPatch): Settings {
-  const { currency, ...rest } = patch;
+  const { currency, budget, ...rest } = patch;
   const next: Settings = { ...s, ...rest };
   if (currency === null) delete next.currency;
   else if (currency) next.currency = currency;
+  if (budget === null) delete next.budget;
+  else if (budget !== undefined) next.budget = budget;
   return next;
 }
 

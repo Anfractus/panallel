@@ -78,7 +78,7 @@ function Message({ m, live, settings }: { m: ChatMessage; live: boolean; setting
 interface PickerGroup {
   provider: ProviderId;
   hint?: string;
-  /** Not set up: the settings window is where that happens. */
+  /** Not set up: the settings are where that happens. */
   setup?: boolean;
   models: ModelInfo[];
 }
@@ -188,7 +188,7 @@ function ModelPicker({ settings, providers, onNotice }: Pick<Props, 'settings' |
                       className="menu-link"
                       onClick={() => {
                         setOpen(false);
-                        api.openSettings();
+                        api.openSettings('accounts');
                       }}
                     >
                       Open Settings
@@ -280,7 +280,7 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
                   : `${PROVIDERS[settings.provider].label} is not set up yet. ${PROVIDERS[settings.provider].keyUrl ? 'Add its key in Settings' : 'Sign in from Settings'} to start.`}
               </p>
               {configured ? null : (
-                <button type="button" className="primary" onClick={() => api.openSettings()}>
+                <button type="button" className="primary" onClick={() => api.openSettings('accounts')}>
                   Open Settings
                 </button>
               )}

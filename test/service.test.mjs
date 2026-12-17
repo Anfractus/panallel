@@ -158,6 +158,10 @@ test('Service: settings are checked, saved and shared with every app', async () 
   assert.match(saved.hostId, /^urn:uuid:/);
   const cleared = await a.call('settings.set', { patch: { thinking: true, currency: null } });
   assert.equal(cleared.currency, undefined);
+  assert.equal((await a.call('settings.set', { patch: { budget: 25 } })).budget, 25);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8')).budget, 25);
+  assert.equal((await a.call('settings.set', { patch: { budget: null } })).budget, undefined);
+  for (const budget of [0, -5, '10', 2e9]) await assert.rejects(a.call('settings.set', { patch: { budget } }), (e) => e.code === -32602, String(budget));
   await assert.rejects(a.call('settings.set', { patch: { effort: 'extreme' } }), (e) => e.code === -32602);
   await assert.rejects(a.call('settings.set', { patch: { hostId: 'urn:uuid:other' } }), (e) => e.code === -32602);
   await assert.rejects(a.call('no.such.method', {}), (e) => e.code === -32601);
@@ -184,6 +188,14 @@ test('Service: a reply streams to every app in order and is saved', async () => 
   const file = JSON.parse(fs.readFileSync(chatFile(id), 'utf8'));
   assert.equal(file.messages[1].content, reply.content);
   assert.equal((await a.call('chat.list', {}))[0].id, id);
+
+  // Usage is counted from saved replies: numbers only, no text.
+  const usage = await a.call('usage.summary', {});
+  assert.match(usage.today, /^\d{4}-\d{2}-\d{2}$/);
+  const row = usage.rows.find((r) => r.day === usage.today && r.provider === 'deepseek' && r.model === 'deepseek-flash');
+  assert.ok(row && row.replies >= 1 && row.inputTokens >= 1200 && row.outputTokens >= 350 && row.costUsd > 0, JSON.stringify(usage));
+  assert.deepEqual(Object.keys(row).sort(), ['costUsd', 'day', 'inputTokens', 'model', 'outputTokens', 'provider', 'replies']);
+  assert.ok(!JSON.stringify(usage).includes('Hello there'));
 });
 
 test('Service: the reply is finished and saved after the app disconnects', async () => {

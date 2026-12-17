@@ -1,4 +1,4 @@
-import { PROVIDERS, type ChatSnapshot, type ChatSummary, type Events } from '@diptych/protocol';
+import { PROVIDERS, type ChatSnapshot, type ChatSummary, type Events, type UsageRow, type UsageSummary } from '@diptych/protocol';
 import { deleteChat, listChats, saveChat, titleFrom } from '../core/store.js';
 import type { Chat, ChatMessage, Credentials, ProviderId, StoredSettings, StreamRequest } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
@@ -32,6 +32,14 @@ export interface ChatDeps {
 
 const summary = (c: Chat): ChatSummary => ({ id: c.id, title: c.title, updatedAt: c.updatedAt });
 
+/** A day in this computer's time zone, as YYYY-MM-DD. */
+function localDay(d: Date): string {
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+const count = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0);
+
 /**
  * Keeps every chat in memory and writes the replies. A reply keeps going and is
  * saved even if the app that asked for it disconnects.
@@ -57,6 +65,29 @@ export class Chats {
       .filter((c) => c.messages.length > 0)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map(summary);
+  }
+
+  /** Tokens, replies and costs by day and model. Counts only: no text leaves here. */
+  usage(): UsageSummary {
+    const rows = new Map<string, UsageRow>();
+    for (const chat of this.chats.values()) {
+      for (const m of chat.messages) {
+        if (m.role !== 'assistant' || !m.provider || !m.usage) continue;
+        const at = new Date(m.createdAt);
+        if (Number.isNaN(at.getTime())) continue;
+        const day = localDay(at);
+        const model = typeof m.model === 'string' ? m.model.slice(0, 200) : '';
+        const key = `${day}\n${m.provider}\n${model}`;
+        let row = rows.get(key);
+        if (!row) rows.set(key, (row = { day, provider: m.provider, model, replies: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 }));
+        row.replies++;
+        row.inputTokens += count(m.usage.inputTokens);
+        row.outputTokens += count(m.usage.outputTokens);
+        row.costUsd += count(m.costUsd);
+      }
+    }
+    const list = [...rows.values()].sort((a, b) => a.day.localeCompare(b.day) || a.model.localeCompare(b.model));
+    return { today: localDay(new Date()), rows: list };
   }
 
   snapshot(id: string): ChatSnapshot {

@@ -2,7 +2,7 @@
 // The window shows text from chats, terminals and other machines; if a page
 // ever ran something it should not, it still could only ask for these.
 import type { TermRef } from '@diptych/client/terminal/link.js';
-import { CHAT_METHODS, FILES_ACTIONS, type ChatMethod, type FilesAction, type FilesKind, type KeyProvider, type PreferencesPatch, type WindowTheme } from '../shared/api.js';
+import { CHAT_METHODS, FILES_ACTIONS, SETTINGS_PAGES, type ChatMethod, type FilesAction, type FilesKind, type KeyProvider, type PreferencesPatch, type SettingsPageId, type WindowTheme } from '../shared/api.js';
 
 /** The same rule diptych-core has for machine names. */
 const MACHINE = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -72,6 +72,11 @@ export function optionalPath(v: unknown): string | undefined {
   return v === undefined || v === null || v === '' ? undefined : filePath(v);
 }
 
+export function settingsPage(v: unknown): SettingsPageId {
+  if (typeof v === 'string' && (SETTINGS_PAGES as readonly string[]).includes(v)) return v as SettingsPageId;
+  throw new BadRequest('Bad request.');
+}
+
 /** A web address to open in the browser; anything else is refused. */
 export function windowTheme(v: unknown): WindowTheme {
   if (v === 'light' || v === 'dark') return v;
@@ -88,7 +93,7 @@ export function webLink(v: unknown): string | undefined {
   }
 }
 
-// ---------- The settings window ----------
+// ---------- The settings ----------
 
 export function keyProvider(v: unknown): KeyProvider {
   if (v === 'deepseek' || v === 'openai') return v;
@@ -104,7 +109,7 @@ export function apiKey(v: unknown): string {
   return key;
 }
 
-/** The preferences the settings window may change. */
+/** The preferences the settings may change. */
 export function preferencesPatch(v: unknown): PreferencesPatch {
   const out: PreferencesPatch = {};
   for (const [k, val] of Object.entries(plainObject(v))) {
@@ -125,6 +130,10 @@ export function preferencesPatch(v: unknown): PreferencesPatch {
         throw new BadRequest('A currency needs a three-letter code and a rate above zero.');
       }
       out.currency = { code, rate: c.rate };
+    } else if (k === 'budget') {
+      if (val === null) out.budget = null;
+      else if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0 || val > 1e9) throw new BadRequest('A budget needs an amount above zero.');
+      else out.budget = val;
     } else throw new BadRequest('Bad request.');
   }
   return out;

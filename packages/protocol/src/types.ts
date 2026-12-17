@@ -63,10 +63,32 @@ export interface Settings {
   systemPrompt: string;
   /** When set, costs are also shown in this currency. */
   currency?: LocalCurrency;
+  /** A monthly spending limit in USD, to see the month's costs against. */
+  budget?: number;
 }
 
-/** A change to the settings. `currency: null` turns the local currency off. */
-export type SettingsPatch = Partial<Omit<Settings, 'currency'>> & { currency?: LocalCurrency | null };
+/** A change to the settings. `null` turns the local currency or the budget off. */
+export type SettingsPatch = Partial<Omit<Settings, 'currency' | 'budget'>> & { currency?: LocalCurrency | null; budget?: number | null };
+
+/** Replies on one day with one model: counts and costs, never any text. */
+export interface UsageRow {
+  /** The day, in the service's time zone: YYYY-MM-DD. */
+  day: string;
+  provider: ProviderId;
+  model: string;
+  replies: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** Estimated cost in USD; 0 for replies billed to a subscription. */
+  costUsd: number;
+}
+
+/** Usage over every saved chat, by day and model. */
+export interface UsageSummary {
+  /** Today, in the service's time zone: YYYY-MM-DD. */
+  today: string;
+  rows: UsageRow[];
+}
 
 /** Whether a provider is ready to use. Never contains keys or tokens. */
 export interface ProviderStatus {

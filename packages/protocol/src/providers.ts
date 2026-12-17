@@ -3,6 +3,8 @@ import type { ProviderId } from './types.js';
 export interface ProviderMeta {
   id: ProviderId;
   label: string;
+  /** The provider's name alone, where the label would be too long. */
+  name: string;
   /** "api" = pay as you go (cost is shown), "plan" = billed to a subscription. */
   billing: 'api' | 'plan';
   supportsThinking: boolean;
@@ -18,6 +20,7 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
   deepseek: {
     id: 'deepseek',
     label: 'DeepSeek',
+    name: 'DeepSeek',
     billing: 'api',
     supportsThinking: true,
     setupCmd: '/key deepseek',
@@ -27,6 +30,7 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
   chatgpt: {
     id: 'chatgpt',
     label: 'ChatGPT (subscription)',
+    name: 'ChatGPT',
     billing: 'plan',
     supportsThinking: false,
     setupCmd: '/login chatgpt',
@@ -35,6 +39,7 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
   openai: {
     id: 'openai',
     label: 'OpenAI (API key)',
+    name: 'OpenAI',
     billing: 'api',
     supportsThinking: false,
     setupCmd: '/key openai',

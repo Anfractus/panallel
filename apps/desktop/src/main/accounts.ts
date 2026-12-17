@@ -1,9 +1,9 @@
-// Keys, ChatGPT sign-in and preferences, for the settings window alone. The
+// Keys, ChatGPT sign-in and preferences, for the settings page alone. The
 // main window shows text from chats, terminals and other machines, so it
 // never reaches these: a page that ran something it should not could not
 // change who the app talks to as. Nothing here sees a key after passing it on.
 import type { Events, Method, Methods } from '@diptych/protocol/rpc.js';
-import type { Settings } from '@diptych/protocol/types.js';
+import type { Settings, UsageSummary } from '@diptych/protocol/types.js';
 import type { AccountsState, KeyProvider, PreferencesPatch, SignInResult } from '../shared/api.js';
 
 export type Request = <M extends Method>(method: M, params: Methods[M]['params']) => Promise<Methods[M]['result']>;
@@ -11,7 +11,7 @@ export type Request = <M extends Method>(method: M, params: Methods[M]['params']
 export interface AccountsHandlers {
   /** Opens the sign-in page in the browser. */
   openUrl: (url: string) => void;
-  /** Something the settings window shows changed. */
+  /** Something the settings show changed. */
   changed: () => void;
   /** Warnings from the service belong in the main window. */
   warnings: (list: string[]) => void;
@@ -25,6 +25,7 @@ export class Accounts {
 
   constructor(
     private readonly request: Request,
+    private readonly version: string,
     private readonly on: AccountsHandlers,
   ) {}
 
@@ -32,7 +33,7 @@ export class Accounts {
     const s = await this.request('state.get', {});
     // Whoever asks first gets the warnings; they are for the main window.
     if (s.warnings.length) this.on.warnings(s.warnings);
-    return { providers: s.providers, settings: s.settings, signingIn: this.signingIn };
+    return { providers: s.providers, settings: s.settings, signingIn: this.signingIn, version: this.version };
   }
 
   async setKey(provider: KeyProvider, key: string): Promise<string> {
@@ -97,5 +98,10 @@ export class Accounts {
 
   save(patch: PreferencesPatch): Promise<Settings> {
     return this.request('settings.set', { patch });
+  }
+
+  /** Counts only: the service sends no message text with it. */
+  usage(): Promise<UsageSummary> {
+    return this.request('usage.summary', {});
   }
 }

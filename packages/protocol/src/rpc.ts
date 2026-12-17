@@ -13,6 +13,7 @@ import type {
   ProviderStatus,
   Settings,
   SettingsPatch,
+  UsageSummary,
 } from './types.js';
 
 /** Bumped when a change would break apps built for an older service. */
@@ -103,6 +104,8 @@ export interface Methods {
   'chat.send': { params: { chatId: string; text: string }; result: { chatId: string } };
   'chat.stop': { params: { chatId: string }; result: { stopped: boolean } };
   'chat.delete': { params: { id: string }; result: Empty };
+  /** Tokens, replies and costs by day and model, counted from saved chats. Carries no text. */
+  'usage.summary': { params: Empty; result: UsageSummary };
   /** Starts Sign in with ChatGPT. The app opens the returned address in the browser. */
   'login.start': { params: { provider: 'chatgpt' }; result: { url: string } };
   'login.cancel': { params: Empty; result: Empty };

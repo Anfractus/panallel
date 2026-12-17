@@ -48,6 +48,15 @@
   --add-bg: #e9f8ef;
   --del-bg: #fdeeee;
   --term-bg: #ffffff;
+  /* Settings, over the window: their page, their sidebar, their lines and the dimmed window behind. */
+  --modal: #ffffff;
+  --modal-side: #fafafa;
+  --modal-edge: #d9d9d9;
+  --modal-rule: #e5e5e5;
+  --modal-split: #e5e5e5;
+  --modal-active: #e1e1e1;
+  --modal-field: #ffffff;
+  --scrim: rgba(0, 0, 0, 0.35);
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.05);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.07), 0 1px 2px rgba(0, 0, 0, 0.04);
   --shadow-box: 0 2px 8px rgba(0, 0, 0, 0.05);
@@ -107,6 +116,14 @@
   --add-bg: rgba(60, 207, 122, 0.1);
   --del-bg: rgba(241, 106, 110, 0.1);
   --term-bg: #191919;
+  --modal: #1f1f1f;
+  --modal-side: #191919;
+  --modal-edge: #2a2a2a;
+  --modal-rule: #3a3a3a;
+  --modal-split: #303030;
+  --modal-active: #3b3b3b;
+  --modal-field: #2a2a2a;
+  --scrim: rgba(0, 0, 0, 0.5);
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
   --shadow-box: none;
@@ -2137,64 +2154,840 @@ kbd {
   background: transparent;
 }
 
-/* ---------- Settings window ---------- */
+/* ---------- Settings ----------
+   Drawn over the main window, below its top row: a head with the close
+   button, the pages on the left, the page on the right. The window behind
+   is dimmed by its own page (.scrim). */
 
-.settings-page {
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: var(--scrim);
+  -webkit-app-region: no-drag;
+  animation: fade-in 0.12s ease-out;
+}
+
+/* The window still moves by its top row. */
+.scrim-drag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--titlebar);
+  -webkit-app-region: drag;
+}
+
+/* The settings' shadow; they are drawn on top of it. */
+.scrim-card {
+  position: absolute;
+  box-shadow:
+    0 24px 64px -12px rgba(0, 0, 0, 0.45),
+    0 8px 24px -8px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.modal {
   display: flex;
   flex-direction: column;
   height: 100%;
+  border: 1px solid var(--modal-edge);
+  border-radius: var(--r-panel);
+  background: var(--modal);
+  overflow: hidden;
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  height: 44px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--modal-rule);
+}
+
+.modal-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.modal-close {
+  color: var(--text);
+}
+
+.modal-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.set-nav {
+  flex: none;
+  width: 220px;
+  padding: 12px 12px 12px;
+  border-right: 1px solid var(--modal-split);
+  background: var(--modal-side);
+}
+
+.set-nav .side-scroll {
+  padding-bottom: 8px;
+}
+
+.set-nav .item.active {
+  border-color: transparent;
+  background: var(--modal-active);
+  box-shadow: none;
+}
+
+.modal .field {
+  background: var(--modal-field);
+}
+
+.modal .ov-card,
+.modal .account,
+.modal .pref {
+  border-color: var(--modal-edge);
+  background: var(--modal);
+}
+
+.set-nav .group:first-child .group-head {
+  margin-top: 0;
+}
+
+.item-ext {
+  margin-left: auto;
+  color: var(--faint);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.item:hover .item-ext {
+  opacity: 1;
+}
+
+/* The version, and a way to the project, at the foot of the sidebar. */
+.set-card {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-xs);
+}
+
+.set-card-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-inner);
+}
+
+.set-card-label {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.set-card-title {
+  margin: 1px 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.set-card-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: linear-gradient(100deg, var(--accent) 0%, var(--orange) 100%);
+  color: var(--on-accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.set-card-button:hover {
+  filter: brightness(1.06);
+}
+
+.set-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
   user-select: text;
 }
 
-.settings-scroll {
+.set-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
 }
 
-.settings-column {
-  max-width: 640px;
+.set-content {
+  max-width: 1120px;
   margin: 0 auto;
-  padding: 0 28px 40px;
+  padding: 22px 28px 32px;
+  container-type: inline-size;
 }
 
-.settings-head {
+.set-content.narrow {
+  max-width: 760px;
+}
+
+.page-head {
+  margin-bottom: 20px;
+}
+
+.page-head h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.page-head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Small controls, in a card's head and foot. */
+.primary.small,
+.secondary.small,
+.ghost.small {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.segmented.small button {
+  height: 22px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+/* ---------- Overview ---------- */
+
+.ov-grid {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.ov-grid.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ov-grid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@container (max-width: 640px) {
+  .ov-grid.two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Too narrow for three cards side by side: one under another, not two and one left over. */
+@container (max-width: 600px) {
+  .ov-grid.three {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ov-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--panel);
+  box-shadow: var(--shadow-xs);
+}
+
+.ov-card.ov-wide {
+  margin-bottom: 14px;
+}
+
+.ov-head {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 6px;
+  gap: 8px;
+  min-height: 28px;
+  margin-bottom: 12px;
 }
 
-.settings-head h1 {
+.ov-head h3 {
   margin: 0;
-  font-size: 18px;
+  min-width: 0;
+  font-size: 13.5px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.settings-head .section-text {
-  margin: 0;
+.ov-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
 }
 
-.settings-column h2 {
-  margin: 26px 0 6px;
-  padding-left: 2px;
-  font-size: 10.5px;
+.ov-extra {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.ov-stat {
+  margin: 0 0 12px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ov-num {
+  font-size: 22px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.ov-pct {
+  margin-left: 6px;
   color: var(--faint);
 }
 
-.section-text {
-  margin: 0 0 12px;
+/* How far along: green, then amber, then red as it nears the end. */
+.meter {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--fill);
+  overflow: hidden;
+}
+
+.meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: width 0.3s ease-out;
+}
+
+.meter-fill.ok {
+  background: var(--ok);
+}
+
+.meter-fill.warn {
+  background: var(--warn);
+}
+
+.meter-fill.err {
+  background: var(--err);
+}
+
+.meter-fill.none {
+  background: transparent;
+}
+
+.ov-sub {
+  margin: 9px 0 14px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ov-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: auto -4px 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.ov-wait {
+  margin: 6px 0;
+  color: var(--faint);
+}
+
+.ov-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ov-peak {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+}
+
+.ov-info {
+  display: inline-flex;
+  color: var(--faint);
+  cursor: help;
+}
+
+.ov-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ov-strong {
+  font-family: var(--mono);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.ov-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 210px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-ctl);
+  font-size: 12.5px;
+  color: var(--faint);
+}
+
+.ov-text {
+  margin: 0 0 14px;
   font-size: 12.5px;
   color: var(--muted);
 }
 
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pager .icon {
+  width: 26px;
+  height: 26px;
+}
+
+.pager .icon:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.pager-range {
+  min-width: 120px;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+  color: var(--text-2);
+}
+
+/* Activity: a square a day, the darker the more tokens. */
+.heat {
+  display: grid;
+  grid-template-rows: auto repeat(7, auto);
+  gap: 3px;
+}
+
+.heat-month {
+  grid-row: 1;
+  padding-bottom: 2px;
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.heat-day {
+  grid-column: 1;
+  align-self: center;
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--faint);
+}
+
+.heat-cell {
+  min-width: 0;
+  aspect-ratio: 1;
+  border-radius: 3px;
+  background: var(--fill);
+}
+
+.heat-cell.later {
+  background: transparent;
+}
+
+.heat-cell.l1 {
+  background: color-mix(in srgb, var(--ok) 28%, var(--fill));
+}
+
+.heat-cell.l2 {
+  background: color-mix(in srgb, var(--ok) 52%, var(--fill));
+}
+
+.heat-cell.l3 {
+  background: color-mix(in srgb, var(--ok) 76%, var(--fill));
+}
+
+.heat-cell.l4 {
+  background: var(--ok);
+}
+
+.heat-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.heat-legend .heat-cell {
+  width: 11px;
+  height: 11px;
+  aspect-ratio: auto;
+}
+
+.heat-legend .heat-cell:first-of-type {
+  margin-left: 4px;
+}
+
+.heat-legend .heat-cell:last-of-type {
+  margin-right: 4px;
+}
+
+/* Daily usage: a line over days. */
+.chart {
+  position: relative;
+  height: 210px;
+}
+
+.chart svg {
+  display: block;
+  overflow: visible;
+}
+
+.chart-grid {
+  stroke: var(--line-soft);
+  stroke-width: 1;
+}
+
+.chart-axis,
+.chart-guide-label {
+  font-family: var(--sans);
+  font-size: 10.5px;
+  fill: var(--faint);
+}
+
+.chart-guide-label {
+  fill: var(--muted);
+}
+
+.chart-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chart-guide {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  opacity: 0.7;
+}
+
+.chart-hover {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+.chart-dot {
+  fill: var(--panel);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.chart-tip {
+  position: absolute;
+  z-index: 2;
+  transform: translate(10px, -50%);
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-inner);
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.chart-tip.left {
+  transform: translate(calc(-100% - 10px), -50%);
+}
+
+.chart-tip-day {
+  margin-right: 6px;
+  font-family: var(--sans);
+  color: var(--muted);
+}
+
+/* Usage by model: a bar each, its provider's letter on top. */
+.bars {
+  padding-left: 40px;
+}
+
+.bars-plot {
+  position: relative;
+  height: 158px;
+  margin-top: 30px;
+}
+
+.bars-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.bars-tick {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 0;
+  transform: translateY(-50%);
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.bars-cols {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+
+.bars-col {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+}
+
+.bars-stack {
+  position: relative;
+  width: min(44px, 56%);
+  min-height: 2px;
+}
+
+.bars-bar {
+  height: 100%;
+  border-radius: var(--r-inner) var(--r-inner) 2px 2px;
+  background: var(--accent);
+}
+
+.bars-badge {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--raised);
+  box-shadow: var(--shadow-xs);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.bars-names {
+  display: flex;
+  margin-top: 8px;
+}
+
+.bars-name {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  text-align: center;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.range {
+  position: relative;
+}
+
+.range-menu {
+  top: calc(100% + 4px);
+  width: 160px;
+}
+
+.quick {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 16px;
+  margin: -4px -6px 0;
+}
+
+@container (max-width: 600px) {
+  .quick {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.quick-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: left;
+}
+
+.quick-item:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.quick-item svg {
+  flex: none;
+  color: var(--faint);
+}
+
+.provider-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-inner);
+  background: var(--text);
+  color: var(--panel);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ov-card.provider .pill {
+  margin-left: auto;
+}
+
+.provider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12.5px;
+}
+
+.provider-label {
+  color: var(--muted);
+}
+
+.provider-value {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.months {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.months th {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-align: left;
+  color: var(--muted);
+}
+
+.months td {
+  padding: 8px;
+  border-bottom: 1px solid var(--line-soft);
+  font-family: var(--mono);
+}
+
+.months td:first-child {
+  font-family: var(--sans);
+}
+
+.months tr:last-child td {
+  border-bottom: 0;
+}
+
+.months th:not(:first-child),
+.months td:not(:first-child) {
+  text-align: right;
+}
+
+.months-local {
+  color: var(--faint);
+}
+
 .account,
 .pref {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
   padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: var(--r-card);

@@ -160,6 +160,99 @@ export const ExternalIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const ChevronLeftIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M9.75 4.75 6.5 8l3.25 3.25" />
+  </Icon>
+);
+
+/** Four tiles: an overview. */
+export const GridIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.25" />
+    <rect x="9" y="2.5" width="4.5" height="4.5" rx="1.25" />
+    <rect x="2.5" y="9" width="4.5" height="4.5" rx="1.25" />
+    <rect x="9" y="9" width="4.5" height="4.5" rx="1.25" />
+  </Icon>
+);
+
+export const KeyIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="5.5" cy="10.5" r="2.75" />
+    <path d="M7.45 8.55 13.25 2.75M11.25 4.75l1.5 1.5M9.75 6.25l1.25 1.25" />
+  </Icon>
+);
+
+export const ReceiptIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3.75 2.25h8.5v11.5l-1.7-1.1-1.4 1.1-1.15-1.1-1.15 1.1-1.4-1.1-1.7 1.1z" />
+    <path d="M6 5.5h4M6 8h4" />
+  </Icon>
+);
+
+/** A circle, half filled: light or dark. */
+export const ContrastIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="8" cy="8" r="5.75" />
+    <path d="M8 2.25a5.75 5.75 0 0 1 0 11.5z" fill="currentColor" stroke="none" />
+  </Icon>
+);
+
+export const FlagIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3.75 13.75V2.75" />
+    <path d="M3.75 3.25h7.6l-1.6 2.75 1.6 2.75h-7.6" />
+  </Icon>
+);
+
+export const CodeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5.25 4.75 2 8l3.25 3.25M10.75 4.75 14 8l-3.25 3.25M9.1 3 6.9 13" />
+  </Icon>
+);
+
+export const BoltIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8.9 1.75 3.5 9h4l-.4 5.25L12.5 7h-4z" />
+  </Icon>
+);
+
+export const PulseIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M1.75 8.25h2.5l1.75-4 3 8 1.75-4h3.5" />
+  </Icon>
+);
+
+export const LineChartIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2.25 2.25v11.5h11.5" />
+    <path d="M4.75 10.25 7.25 7l2 1.75 3.5-4.5" />
+  </Icon>
+);
+
+export const BarsIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2.25 13.75h11.5" />
+    <rect x="3.25" y="7.5" width="2.25" height="4" rx=".6" />
+    <rect x="6.9" y="3.25" width="2.25" height="8.25" rx=".6" />
+    <rect x="10.5" y="5.75" width="2.25" height="5.75" rx=".6" />
+  </Icon>
+);
+
+export const InfoIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="8" cy="8" r="5.75" />
+    <path d="M8 7.4v3.35" />
+    <path d="M8 5.25h.01" strokeWidth="2" />
+  </Icon>
+);
+
+export const StarIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m8 2.25 1.75 3.6 3.95.55-2.85 2.8.7 3.95L8 11.3l-3.55 1.85.7-3.95L2.3 6.4l3.95-.55z" />
+  </Icon>
+);
+
 /** Filled marks for how a message went: information, success, a warning, an error. */
 export function ToneIcon({ tone }: { tone: 'info' | 'ok' | 'warn' | 'error' }) {
   return (

@@ -5,7 +5,7 @@ import type { Preview } from '@diptych/client/files/browser.js';
 import type { DiffView } from '@diptych/client/files/changes.js';
 import type { TermRef } from '@diptych/client/terminal/link.js';
 import type { Chat, ChatSummary, ProviderStatus, Settings } from '@diptych/protocol/types.js';
-import type { CoreAbsent, FilesAction, FilesKind, FilesState, TermGroup, Tone } from '../shared/api.js';
+import type { CoreAbsent, FilesAction, FilesKind, FilesState, SettingsShown, TermGroup, Tone } from '../shared/api.js';
 import { api } from './api.js';
 import { ChangesPane } from './ChangesPane.js';
 import { ChatView } from './ChatView.js';
@@ -68,6 +68,9 @@ export function App() {
   const [view, setView] = useState<View>({ kind: 'chat' });
   const [files, setFiles] = useState<FilesShown | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
+  // Where the settings sit over this page, while they are open.
+  const [settingsAt, setSettingsAt] = useState<SettingsShown | null>(null);
+  useEffect(() => api.onSettings(setSettingsAt), []);
   const currentIdRef = useRef(current.id);
   const streamRef = useRef<Stream | null>(null);
   const noticeId = useRef(0);
@@ -304,6 +307,18 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [newChat]);
 
+  // Esc closes the settings, should this page have the keys while they are open.
+  useEffect(() => {
+    if (!settingsAt) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      api.closeSettings();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [settingsAt]);
+
   // ---------- Files and changes ----------
   const openFiles = useCallback(
     async (kind: FilesKind, machine: string | undefined, where?: string, select?: string) => {
@@ -421,6 +436,18 @@ export function App() {
           </div>
         ))}
       </div>
+      {settingsAt ? (
+        // The settings are drawn over this, in a page of their own; this dims the rest and closes them when clicked.
+        <div
+          className="scrim"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) api.closeSettings();
+          }}
+        >
+          <div className="scrim-drag" />
+          <div className="scrim-card" style={{ left: settingsAt.x, top: settingsAt.y, width: settingsAt.width, height: settingsAt.height, borderRadius: settingsAt.radius }} />
+        </div>
+      ) : null}
     </div>
   );
 }

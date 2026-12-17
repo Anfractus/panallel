@@ -2,7 +2,7 @@
 // window has no Node: it reaches the chat service and diptych-core only
 // through this, and the main process checks every request.
 import type { Events, Methods } from '@diptych/protocol/rpc.js';
-import type { ProviderStatus, Settings, SettingsPatch } from '@diptych/protocol/types.js';
+import type { ProviderStatus, Settings, SettingsPatch, UsageSummary } from '@diptych/protocol/types.js';
 import type { LinkState, Term, TermRef } from '@diptych/client/terminal/link.js';
 import type { Preview } from '@diptych/client/files/browser.js';
 import type { DiffView } from '@diptych/client/files/changes.js';
@@ -121,6 +121,19 @@ export type WindowTheme = 'light' | 'dark';
 /** How tall the window's top row is: the system's window buttons fit it. */
 export const TITLEBAR_HEIGHT = 46;
 
+/** The settings window's pages. */
+export const SETTINGS_PAGES = ['overview', 'accounts', 'costs', 'chats', 'appearance'] as const;
+export type SettingsPageId = (typeof SETTINGS_PAGES)[number];
+
+/** Where the settings sit over the main window's page, while they are open. */
+export interface SettingsShown {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+}
+
 export interface DiptychApi {
   platform: string;
   /** Set for automated checks: the terminal is drawn so its text can be read. */
@@ -169,8 +182,11 @@ export interface DiptychApi {
   /** Opens a web link in the browser. */
   openLink(url: string): void;
   copy(text: string): void;
-  /** Opens the settings window, where keys and sign-in live. */
-  openSettings(): void;
+  /** Opens the settings, where keys and sign-in live, at `page` when given. */
+  openSettings(page?: SettingsPageId): void;
+  closeSettings(): void;
+  /** The settings opened (where they are) or closed (null). */
+  onSettings(fn: (shown: SettingsShown | null) => void): () => void;
   /** Draws the system's window buttons in the page's colors. */
   setWindowTheme(theme: WindowTheme): void;
 }
@@ -179,13 +195,15 @@ export interface DiptychApi {
 export type KeyProvider = 'deepseek' | 'openai';
 
 /** What the settings window may change besides keys and sign-in. */
-export type PreferencesPatch = Pick<SettingsPatch, 'systemPrompt' | 'effort' | 'currency'>;
+export type PreferencesPatch = Pick<SettingsPatch, 'systemPrompt' | 'effort' | 'currency' | 'budget'>;
 
 export interface AccountsState {
   providers: ProviderStatus[];
   settings: Settings;
   /** A ChatGPT sign-in is waiting for the browser. */
   signingIn: boolean;
+  /** The app's version. */
+  version: string;
 }
 
 /** How a sign-in ended. */
@@ -204,12 +222,18 @@ export interface SettingsApi {
   platform: string;
   state(): Promise<AccountsState>;
   onState(fn: (state: AccountsState) => void): () => void;
+  /** The app asked for a page of the window, already open. */
+  onPage(fn: (page: SettingsPageId) => void): () => void;
   /** Saves a key. It goes to the service once and is never sent back. Answers with what to tell the user. */
   setKey(provider: KeyProvider, key: string): Promise<string>;
   signIn(): Promise<SignInResult>;
   cancelSignIn(): Promise<void>;
   signOut(): Promise<string>;
   save(patch: PreferencesPatch): Promise<Settings>;
+  /** Tokens, replies and costs by day and model, counted from saved chats. No text. */
+  usage(): Promise<UsageSummary>;
   openLink(url: string): void;
+  /** Closes the settings. */
+  close(): void;
   setWindowTheme(theme: WindowTheme): void;
 }
