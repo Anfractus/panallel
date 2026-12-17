@@ -213,9 +213,6 @@ function frame(): BrowserWindowConstructorOptions {
   return { ...icon, backgroundColor: colors.color, titleBarStyle: 'hidden', titleBarOverlay: buttons(windowTheme) };
 }
 
-/** The settings' background in each theme: the canvas, as styles.css has it. */
-const SETTINGS_COLORS: Record<WindowTheme, string> = { light: '#fafafa', dark: '#1f1f1f' };
-
 /** Draws a window's buttons and background in the page's theme. */
 function paintFrame(w: BrowserWindow | null, theme: WindowTheme): void {
   windowTheme = theme;
@@ -338,7 +335,6 @@ function registerRequests(): void {
   handle('settings:save', (patch) => accounts.save(check.preferencesPatch(patch)), fromSettings);
   handle('settings:usage', () => accounts.usage(), fromSettings);
   listen('settings:open-link', (url) => openExternal(url), fromSettings);
-  listen('settings:window-theme', (theme) => settingsView?.setBackgroundColor(SETTINGS_COLORS[check.windowTheme(theme)]), fromSettings);
   // Either page may close the settings.
   listen('settings:close', () => closeSettings(), (e) => trusted(e) || fromSettings(e));
 }
@@ -390,20 +386,17 @@ function devTools(contents: WebContents): void {
 }
 
 /** How large the settings are at most, and the room kept around them. */
-const SETTINGS_SIZE = { width: 1024, side: 48 };
-/** The close button's corners (8) plus the 9 px between it and the edge, as styles.css has them. */
+const SETTINGS_SIZE = { width: 1024, height: 820, side: 48, bottom: 44 };
+/** Their top corners: the close button's (8) plus the 9 px between it and the edge, as styles.css has them. */
 const SETTINGS_RADIUS = 17;
 
-/**
- * Where the settings sit: in the middle of the window, from below the top row down to its bottom.
- * They run past the bottom by their corner radius, where the window cuts them off, so only their top
- * corners are round; the page leaves that part empty.
- */
+/** Where the settings sit: below the top row, in the middle of the window. */
 function settingsBounds(): Rectangle {
   const [w, h] = win && !win.isDestroyed() ? win.getContentSize() : [0, 0];
   const width = Math.max(0, Math.min(SETTINGS_SIZE.width, w - 2 * SETTINGS_SIZE.side));
-  const height = Math.max(0, h - TITLEBAR_HEIGHT) + SETTINGS_RADIUS;
-  return { x: Math.round((w - width) / 2), y: TITLEBAR_HEIGHT, width, height };
+  const room = Math.max(0, h - TITLEBAR_HEIGHT - SETTINGS_SIZE.bottom);
+  const height = Math.min(SETTINGS_SIZE.height, room);
+  return { x: Math.round((w - width) / 2), y: TITLEBAR_HEIGHT + Math.round((room - height) / 2), width, height };
 }
 
 /** Tells the main window's page where the settings are, or that they are closed, so it can dim itself. */
@@ -445,8 +438,8 @@ function openSettings(page?: SettingsPageId): void {
     },
   });
   settingsView = view;
-  view.setBackgroundColor(SETTINGS_COLORS[windowTheme]);
-  view.setBorderRadius(SETTINGS_RADIUS);
+  // See-through: the page draws their corners itself, round at the top and square at the bottom.
+  view.setBackgroundColor('#00000000');
   win.contentView.addChildView(view);
   placeSettings();
   view.webContents.once('did-finish-load', () => {

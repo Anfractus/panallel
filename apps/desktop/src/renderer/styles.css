@@ -138,6 +138,11 @@ body {
   user-select: none;
 }
 
+/* The main window shows through around the settings' top corners. */
+body.settings-page {
+  background: transparent;
+}
+
 button {
   font: inherit;
   color: inherit;
@@ -2185,13 +2190,10 @@ kbd {
   display: grid;
   grid-template-columns: 224px minmax(0, 1fr);
   grid-template-rows: var(--titlebar) minmax(0, 1fr);
-  /* Around the close button, 8 px and the border away from it: its corners plus that. */
-  --corner: calc(var(--r-ctl) + var(--gap) + 1px);
-  /* The settings run past the bottom of the window by their corners (main.ts): only the top ones show. */
-  height: calc(100% - var(--corner));
+  height: 100%;
   border: 1px solid var(--line);
-  border-bottom: 0;
-  border-radius: var(--corner) var(--corner) 0 0;
+  /* Round only at the top, around the close button, 8 px and the border away from it: its corners plus that. */
+  border-radius: calc(var(--r-ctl) + var(--gap) + 1px) calc(var(--r-ctl) + var(--gap) + 1px) 0 0;
   background: var(--canvas);
   overflow: hidden;
 }
@@ -2279,10 +2281,8 @@ kbd {
   filter: brightness(1.06);
 }
 
-/* Down to the bottom of the window, round only at the top. */
+/* Round only at the top, like the settings around it. */
 .set-view {
-  margin-bottom: 0;
-  border-bottom: 0;
   border-radius: var(--r-panel) var(--r-panel) 0 0;
   user-select: text;
 }

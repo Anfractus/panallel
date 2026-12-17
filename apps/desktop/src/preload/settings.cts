@@ -37,7 +37,6 @@ const api: SettingsApi = {
   usage: () => invoke('settings:usage'),
   openLink: (url) => ipcRenderer.send('settings:open-link', url),
   close: () => ipcRenderer.send('settings:close'),
-  setWindowTheme: (theme) => ipcRenderer.send('settings:window-theme', theme),
 };
 
 contextBridge.exposeInMainWorld('diptychSettings', api);

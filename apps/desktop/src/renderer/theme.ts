@@ -23,10 +23,11 @@ function write(key: string, value: string): void {
   }
 }
 
-/** The page's way to the main process, in the main window or the settings window. */
+/** The page's way to the main process, in the main window or the settings. */
 interface Frame {
   platform: string;
-  setWindowTheme(theme: Theme): void;
+  /** Only the main window has the system's buttons and a background to paint. */
+  setWindowTheme?(theme: Theme): void;
 }
 
 function frame(): Frame | undefined {
@@ -48,7 +49,7 @@ export function applyTheme(theme: Theme = savedTheme()): void {
   const f = frame();
   if (!f) return;
   root.dataset.platform = f.platform;
-  f.setWindowTheme(theme);
+  f.setWindowTheme?.(theme);
 }
 
 export function useTheme(): [Theme, (theme: Theme) => void] {

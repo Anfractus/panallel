@@ -131,6 +131,7 @@ export interface SettingsShown {
   y: number;
   width: number;
   height: number;
+  /** Their top corners; the bottom ones are square. */
   radius: number;
 }
 
@@ -235,5 +236,4 @@ export interface SettingsApi {
   openLink(url: string): void;
   /** Closes the settings. */
   close(): void;
-  setWindowTheme(theme: WindowTheme): void;
 }

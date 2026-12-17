@@ -445,7 +445,7 @@ export function App() {
           }}
         >
           <div className="scrim-drag" />
-          <div className="scrim-card" style={{ left: settingsAt.x, top: settingsAt.y, width: settingsAt.width, height: settingsAt.height, borderRadius: settingsAt.radius }} />
+          <div className="scrim-card" style={{ left: settingsAt.x, top: settingsAt.y, width: settingsAt.width, height: settingsAt.height, borderRadius: `${settingsAt.radius}px ${settingsAt.radius}px 0 0` }} />
         </div>
       ) : null}
     </div>
