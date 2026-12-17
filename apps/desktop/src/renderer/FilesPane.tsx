@@ -5,6 +5,7 @@ import type { Preview } from '@diptych/client/files/browser.js';
 import { formatSize } from '@diptych/client/files/text.js';
 import { relativePath, type Row } from '@diptych/client/files/tree.js';
 import type { FilesAction, FilesState } from '../shared/api.js';
+import { ChangesIcon, ChevronRightIcon, FolderIcon, RefreshIcon, UpIcon } from './icons.js';
 import { safeText, shownLine } from './show.js';
 
 type TreeState = Extract<FilesState, { kind: 'tree' }>;
@@ -100,25 +101,29 @@ export function FilesPane({ state, preview, onAct, onSelect, onToggle, onClose }
   return (
     <main className="view files">
       <header className="bar">
-        <div className="term-title">
-          <h1 className="title">Files</h1>
-          <span className="sub" title={safeText(state.root)}>
-            {safeText(state.label)}
-            {state.machine ? ` · on ${state.machine}` : ''}
-          </span>
+        <div className="crumbs">
+          <FolderIcon className="crumb-icon" />
+          <span className="crumb">Files</span>
+          <span className="slash">/</span>
+          <h1 className="title" title={safeText(state.root)}>
+            <span className="sub">
+              {safeText(state.label)}
+              {state.machine ? ` · on ${state.machine}` : ''}
+            </span>
+          </h1>
         </div>
         <div className="bar-right">
           {!state.watching ? <span className="status warn">Not watching for changes</span> : null}
-          <button type="button" className="ghost" onClick={() => onAct('parent')} disabled={!state.parent} title="Up a folder (Backspace)">
-            Up a folder
+          <button type="button" className="icon-btn" onClick={() => onAct('parent')} disabled={!state.parent} title="Up a folder (Backspace)" aria-label="Up a folder">
+            <UpIcon />
           </button>
-          <button type="button" className="ghost" onClick={() => onAct('switch')} title="What changed since the last commit (D)">
-            Changes
+          <button type="button" className="icon-btn" onClick={() => onAct('refresh')} title="Read again (R)" aria-label="Refresh">
+            <RefreshIcon />
           </button>
-          <button type="button" className="ghost" onClick={() => onAct('refresh')} title="Read again (R)">
-            Refresh
+          <button type="button" className="secondary" onClick={() => onAct('switch')} title="What changed since the last commit (D)">
+            <ChangesIcon size={15} /> Changes
           </button>
-          <button type="button" className="ghost" onClick={onClose} title="Close (Esc)">
+          <button type="button" className="secondary" onClick={onClose} title="Close (Esc)">
             Close
           </button>
         </div>
@@ -161,7 +166,7 @@ export function FilesPane({ state, preview, onAct, onSelect, onToggle, onClose }
                 title={safeText(r.name)}
                 onClick={() => (r.folder || r.entry.kind === 'link' ? onToggle(r.path) : onSelect(r.path))}
               >
-                <span className="twisty">{r.folder ? (r.expanded ? '▾' : '▸') : ''}</span>
+                <span className="twisty">{r.folder ? <ChevronRightIcon size={13} className={r.expanded ? 'open' : undefined} /> : null}</span>
                 <span className="name">{safeText(r.name)}</span>
                 {r.entry.kind === 'link' ? <span className="row-note">link</span> : null}
                 {r.loading ? <span className="row-note">…</span> : null}

@@ -337,7 +337,7 @@ function openSettings(): void {
     minWidth: 480,
     minHeight: 420,
     title: 'Settings',
-    backgroundColor: '#15161a',
+    backgroundColor: '#f5f5f6',
     show: false,
     parent: win && !win.isDestroyed() ? win : undefined,
     webPreferences: {
@@ -365,7 +365,7 @@ function createWindow(): void {
     minWidth: 760,
     minHeight: 480,
     title: 'Diptych',
-    backgroundColor: '#15161a',
+    backgroundColor: '#f5f5f6',
     show: false,
     webPreferences: {
       preload: PRELOAD,

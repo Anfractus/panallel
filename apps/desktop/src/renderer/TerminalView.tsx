@@ -5,12 +5,13 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
-import { ACTIVITY_MARK, activityOf, cleanText, commandText, describeActivity } from '@diptych/client/terminal/activity.js';
+import { activityOf, cleanText, commandText, describeActivity } from '@diptych/client/terminal/activity.js';
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import { terminalName } from '@diptych/client/terminal/names.js';
 import { HISTORY_LINES, type FilesKind } from '../shared/api.js';
 import { api } from './api.js';
-import { ChangesIcon, FolderIcon } from './icons.js';
+import { ChangesIcon, FolderIcon, TerminalIcon } from './icons.js';
+import type { Theme } from './theme.js';
 
 type State = 'connecting' | 'running' | 'ended' | 'lost' | 'closed' | 'waiting';
 
@@ -22,37 +23,65 @@ interface Props {
   onClosed: () => void;
   /** Files or changes in the terminal's folder. */
   onOpenFiles: (kind: FilesKind) => void;
+  theme: Theme;
 }
 
-const THEME = {
-  background: '#101114',
-  foreground: '#d9dbe1',
-  cursor: '#d9dbe1',
-  cursorAccent: '#101114',
-  selectionBackground: '#3a4a7a',
-  black: '#1d1f24',
-  red: '#ef6b6b',
-  green: '#4ec98a',
-  yellow: '#e5b35a',
-  blue: '#6d9cff',
+const DARK = {
+  background: '#141417',
+  foreground: '#dcdce0',
+  cursor: '#dcdce0',
+  cursorAccent: '#141417',
+  selectionBackground: '#2c4a80',
+  black: '#1f1f24',
+  red: '#f16a6e',
+  green: '#3ccf7a',
+  yellow: '#f0b429',
+  blue: '#5f9bf8',
   magenta: '#c08cf0',
-  cyan: '#56c2d6',
-  white: '#d9dbe1',
-  brightBlack: '#5c5f6a',
-  brightRed: '#ff8a8a',
-  brightGreen: '#72dfa5',
-  brightYellow: '#f2ca7d',
-  brightBlue: '#93b6ff',
+  cyan: '#3cc4d6',
+  white: '#dcdce0',
+  brightBlack: '#5e5e68',
+  brightRed: '#ff8f92',
+  brightGreen: '#6fe09e',
+  brightYellow: '#f7cd6b',
+  brightBlue: '#8fb8ff',
   brightMagenta: '#d6acf7',
-  brightCyan: '#7fd6e6',
-  brightWhite: '#f4f5f7',
+  brightCyan: '#79dceb',
+  brightWhite: '#f5f5f7',
 };
+
+const LIGHT = {
+  background: '#ffffff',
+  foreground: '#1f1f23',
+  cursor: '#1f1f23',
+  cursorAccent: '#ffffff',
+  selectionBackground: '#cfe0fd',
+  black: '#1f1f23',
+  red: '#cf2e36',
+  green: '#15803d',
+  yellow: '#9a6a00',
+  blue: '#1f63d6',
+  magenta: '#9a3fc9',
+  cyan: '#0b7d8c',
+  white: '#74747e',
+  brightBlack: '#5b5b66',
+  brightRed: '#e5484d',
+  brightGreen: '#1f9a4f',
+  brightYellow: '#b07d05',
+  brightBlue: '#2f7bf6',
+  brightMagenta: '#b05bdc',
+  brightCyan: '#1597a8',
+  brightWhite: '#9a9aa4',
+};
+
+/** Colors for the theme; on a light page, faint colors a program picks are darkened enough to read. */
+const termColors = (theme: Theme) => (theme === 'dark' ? { theme: DARK, minimumContrastRatio: 1 } : { theme: LIGHT, minimumContrastRatio: 4.5 });
 
 const HIDE_CURSOR = '\x1b[?25l';
 
 const sameRef = (a: TermRef, b: TermRef) => a.id === b.id && a.machine === b.machine;
 
-export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles }: Props) {
+export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles, theme }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
   const termRefCurrent = useRef(termRef);
   termRefCurrent.current = termRef;
@@ -68,6 +97,8 @@ export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles }:
   const [confirming, setConfirming] = useState(false);
   const noticeRef = useRef(onNotice);
   noticeRef.current = onNotice;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
 
   // One xterm for as long as the view is open.
   useEffect(() => {
@@ -79,7 +110,7 @@ export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles }:
       fontSize: 13,
       lineHeight: 1.15,
       scrollback: HISTORY_LINES,
-      theme: THEME,
+      ...termColors(themeRef.current),
       macOptionIsMeta: true,
     });
     const fit = new FitAddon();
@@ -165,6 +196,11 @@ export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles }:
     };
   }, []);
 
+  useEffect(() => {
+    const term = xterm.current;
+    if (term) term.options = termColors(theme);
+  }, [theme]);
+
   // Show the terminal asked for: a fresh screen, then what diptych-core sends.
   const key = `${termRef.machine ?? ''}/${termRef.id}`;
   useEffect(() => {
@@ -213,7 +249,6 @@ export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles }:
   const t = info;
   const name = t ? cleanText(terminalName(t)) : `Terminal ${termRef.id}`;
   const activity = t ? activityOf(t) : undefined;
-  const where = [termRef.machine ? `on ${termRef.machine}` : '', t?.cwd ? cleanText(t.cwd) : ''].filter(Boolean).join(' · ');
   const status =
     state === 'connecting'
       ? 'Connecting…'
@@ -253,20 +288,25 @@ export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles }:
   return (
     <main className="view terminal">
       <header className="bar">
-        <div className="term-title">
-          {activity ? <span className={`mark state-${activity.state}`}>{ACTIVITY_MARK[activity.state]}</span> : null}
-          <h1 className="title">{name}</h1>
-          {where ? <span className="sub">{where}</span> : null}
+        <div className="crumbs">
+          <TerminalIcon className="crumb-icon" />
+          <span className="crumb">{termRef.machine ?? 'This computer'}</span>
+          <span className="slash">/</span>
+          <h1 className="title">
+            {activity ? <span className={`dot state-${activity.state}`} /> : null}
+            {name}
+          </h1>
+          {t?.cwd ? <span className="sub">{cleanText(t.cwd)}</span> : null}
         </div>
         <div className="bar-right">
           {status ? <span className={`status state-${state}`}>{status}</span> : null}
           {t?.cwd && !confirming ? (
             <>
-              <button type="button" className="ghost with-icon" onClick={() => onOpenFiles('tree')} title="Files in its folder">
-                <FolderIcon /> Files
+              <button type="button" className="secondary" onClick={() => onOpenFiles('tree')} title="Files in its folder">
+                <FolderIcon size={15} /> Files
               </button>
-              <button type="button" className="ghost with-icon" onClick={() => onOpenFiles('changes')} title="What changed in its folder since the last commit">
-                <ChangesIcon /> Changes
+              <button type="button" className="secondary" onClick={() => onOpenFiles('changes')} title="What changed in its folder since the last commit">
+                <ChangesIcon size={15} /> Changes
               </button>
             </>
           ) : null}
@@ -276,19 +316,21 @@ export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles }:
               <button type="button" className="danger" onClick={() => void kill()}>
                 Close
               </button>
-              <button type="button" className="ghost" onClick={() => setConfirming(false)}>
+              <button type="button" className="secondary" onClick={() => setConfirming(false)}>
                 Keep
               </button>
             </span>
           ) : (
-            <button type="button" className="ghost" onClick={() => setConfirming(true)} disabled={state === 'closed'}>
+            <button type="button" className="secondary" onClick={() => setConfirming(true)} disabled={state === 'closed'}>
               Close terminal
             </button>
           )}
         </div>
       </header>
       <div className="term-area">
-        <div className="term-box" ref={boxRef} data-state={state} />
+        <div className="term-card">
+          <div className="term-box" ref={boxRef} data-state={state} />
+        </div>
         {state === 'waiting' && t ? (
           <div className="waiting">
             <div className="card">
@@ -300,7 +342,7 @@ export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles }:
                 <button type="button" className="primary" autoFocus onClick={() => void resume(false)}>
                   Run it again
                 </button>
-                <button type="button" onClick={() => void resume(true)}>
+                <button type="button" className="secondary" onClick={() => void resume(true)}>
                   Open a shell there instead
                 </button>
               </div>
@@ -310,7 +352,7 @@ export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles }:
         {state === 'lost' ? (
           <div className="banner">
             Lost the connection to this terminal.
-            <button type="button" onClick={() => setAttachTry((n) => n + 1)}>
+            <button type="button" className="secondary" onClick={() => setAttachTry((n) => n + 1)}>
               Connect again
             </button>
           </div>

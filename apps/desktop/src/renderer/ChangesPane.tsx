@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DiffView } from '@diptych/client/files/changes.js';
 import { CHANGE_MARK, CHANGE_WORD, splitRows, unifiedRows, type Change, type DiffLine, type Gap } from '@diptych/client/files/git.js';
 import type { FilesAction, FilesState } from '../shared/api.js';
+import { ChangesIcon, FolderIcon, RefreshIcon } from './icons.js';
 import { safeText, shownLine } from './show.js';
 
 type ChangesState = Extract<FilesState, { kind: 'changes' }>;
@@ -188,13 +189,17 @@ export function ChangesPane({ state, diff, onAct, onSelect, onClose }: Props) {
   return (
     <main className="view files changes">
       <header className="bar">
-        <div className="term-title">
-          <h1 className="title">Changes</h1>
-          <span className="sub" title={safeText(state.root)}>
-            {branch ? `${safeText(branch)} · ` : ''}
-            {safeText(state.label)}
-            {state.machine ? ` · on ${state.machine}` : ''}
-          </span>
+        <div className="crumbs">
+          <ChangesIcon className="crumb-icon" />
+          <span className="crumb">Changes</span>
+          <span className="slash">/</span>
+          <h1 className="title" title={safeText(state.root)}>
+            <span className="sub">
+              {branch ? `${safeText(branch)} · ` : ''}
+              {safeText(state.label)}
+              {state.machine ? ` · on ${state.machine}` : ''}
+            </span>
+          </h1>
         </div>
         <div className="bar-right">
           {count ? (
@@ -212,13 +217,13 @@ export function ChangesPane({ state, diff, onAct, onSelect, onClose }: Props) {
               Side by side
             </button>
           </div>
-          <button type="button" className="ghost" onClick={() => onAct('switch')} title="The file in the folder tree (F)">
-            Files
+          <button type="button" className="icon-btn" onClick={() => onAct('refresh')} title="Ask git again (R)" aria-label="Refresh">
+            <RefreshIcon />
           </button>
-          <button type="button" className="ghost" onClick={() => onAct('refresh')} title="Ask git again (R)">
-            Refresh
+          <button type="button" className="secondary" onClick={() => onAct('switch')} title="The file in the folder tree (F)">
+            <FolderIcon size={15} /> Files
           </button>
-          <button type="button" className="ghost" onClick={onClose} title="Close (Esc)">
+          <button type="button" className="secondary" onClick={onClose} title="Close (Esc)">
             Close
           </button>
         </div>

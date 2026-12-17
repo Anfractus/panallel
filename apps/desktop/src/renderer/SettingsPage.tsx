@@ -5,7 +5,9 @@ import { useEffect, useRef, useState } from 'react';
 import { PROVIDERS } from '@diptych/protocol/providers.js';
 import type { Effort, ProviderStatus } from '@diptych/protocol/types.js';
 import type { AccountsState, KeyProvider } from '../shared/api.js';
+import { Logo } from './icons.js';
 import { settingsApi as api } from './settings-api.js';
+import { useTheme } from './theme.js';
 
 type Tone = 'ok' | 'error' | 'info';
 interface Note {
@@ -102,7 +104,7 @@ function KeyAccount({ provider, status, blurb }: { provider: KeyProvider; status
           <button type="submit" className="primary" disabled={busy}>
             Save
           </button>
-          <button type="button" className="ghost" disabled={busy} onClick={() => setEditing(false)}>
+          <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(false)}>
             Cancel
           </button>
         </form>
@@ -110,7 +112,7 @@ function KeyAccount({ provider, status, blurb }: { provider: KeyProvider; status
         <div className="account-actions">
           <button
             type="button"
-            className={configured ? 'ghost' : 'primary'}
+            className={configured ? 'secondary' : 'primary'}
             onClick={() => {
               setNote(null);
               setEditing(true);
@@ -167,16 +169,16 @@ function ChatGptAccount({ status, signingIn }: { status: ProviderStatus | undefi
         {signingIn ? (
           <>
             <span className="signin-wait">Waiting for the browser…</span>
-            <button type="button" className="ghost" onClick={() => void api.cancelSignIn().catch((err: Error) => setNote({ text: err.message, tone: 'error' }))}>
+            <button type="button" className="secondary" onClick={() => void api.cancelSignIn().catch((err: Error) => setNote({ text: err.message, tone: 'error' }))}>
               Cancel
             </button>
           </>
         ) : signedIn ? (
           <>
-            <button type="button" className="ghost" onClick={() => void signIn()} disabled={busy}>
+            <button type="button" className="secondary" onClick={() => void signIn()} disabled={busy}>
               Sign in again
             </button>
-            <button type="button" className={confirming ? 'danger' : 'ghost'} disabled={busy} onClick={() => (confirming ? void signOut() : setConfirming(true))} onBlur={() => setConfirming(false)}>
+            <button type="button" className={confirming ? 'danger' : 'secondary'} disabled={busy} onClick={() => (confirming ? void signOut() : setConfirming(true))} onBlur={() => setConfirming(false)}>
               {confirming ? 'Sign out?' : 'Sign out'}
             </button>
           </>
@@ -264,7 +266,7 @@ function Preferences({ state }: { state: AccountsState }) {
             Save
           </button>
           {s.systemPrompt ? (
-            <button type="button" className="ghost" onClick={() => void savePrompt('')}>
+            <button type="button" className="secondary" onClick={() => void savePrompt('')}>
               Clear
             </button>
           ) : null}
@@ -313,7 +315,7 @@ function Preferences({ state }: { state: AccountsState }) {
             Save
           </button>
           {s.currency ? (
-            <button type="button" className="ghost" onClick={() => void saveMoney(true)}>
+            <button type="button" className="secondary" onClick={() => void saveMoney(true)}>
               Turn off
             </button>
           ) : null}
@@ -327,6 +329,8 @@ function Preferences({ state }: { state: AccountsState }) {
 export function SettingsPage() {
   const [state, setState] = useState<AccountsState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Follows the theme chosen in the main window.
+  useTheme();
 
   useEffect(() => {
     let live = true;
@@ -346,7 +350,13 @@ export function SettingsPage() {
   return (
     <div className="settings-page">
       <div className="settings-column">
-        <h1>Settings</h1>
+        <header className="settings-head">
+          <Logo size={26} />
+          <div>
+            <h1>Settings</h1>
+            <p className="section-text">Keys, sign-ins and how your chats work.</p>
+          </div>
+        </header>
         {error ? <p className="set-note error">{error}</p> : null}
         {!state && !error ? <p className="muted">Loading…</p> : null}
         {state ? (

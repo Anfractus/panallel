@@ -10,9 +10,11 @@ import { api } from './api.js';
 import { ChangesPane } from './ChangesPane.js';
 import { ChatView } from './ChatView.js';
 import { FilesPane } from './FilesPane.js';
+import { Logo, PanelIcon, ToneIcon } from './icons.js';
 import { applyDelta, draftChat, withChat } from './chats.js';
 import { Sidebar, type CoreSetup } from './Sidebar.js';
 import { TerminalView } from './TerminalView.js';
+import { useSidebarHidden, useTheme } from './theme.js';
 
 type MainView = { kind: 'chat' } | { kind: 'terminal'; ref: TermRef };
 /** The file view goes back to where it was opened from. */
@@ -46,6 +48,8 @@ const START_SIZE = { cols: 120, rows: 32 };
 
 export function App() {
   const [boot, setBoot] = useState<Boot>({ kind: 'starting' });
+  const [theme, setTheme] = useTheme();
+  const [sideHidden, setSideHidden] = useSidebarHidden();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [chats, setChats] = useState<ChatSummary[]>([]);
@@ -328,7 +332,9 @@ export function App() {
     return (
       <div className="boot">
         <div className="boot-card">
-          <div className="brand-mark big">◧</div>
+          <div className="logo-tile">
+            <Logo size={30} />
+          </div>
           {boot.kind === 'failed' ? (
             <>
               <h1>Diptych could not start</h1>
@@ -346,7 +352,12 @@ export function App() {
   }
 
   return (
-    <div className="app">
+    <div className={`app${sideHidden ? ' side-hidden' : ''}`}>
+      {sideHidden ? (
+        <button type="button" className="icon side-show" onClick={() => setSideHidden(false)} title="Show the sidebar" aria-label="Show the sidebar">
+          <PanelIcon />
+        </button>
+      ) : null}
       <Sidebar
         groups={groups}
         coreMissing={coreMissing}
@@ -356,6 +367,9 @@ export function App() {
         busyChats={busyChats}
         shownTerm={shownTerm}
         currentChatId={view.kind === 'chat' ? current.id : null}
+        theme={theme}
+        onTheme={setTheme}
+        onHide={() => setSideHidden(true)}
         onNewChat={newChat}
         onOpenChat={openChat}
         onDeleteChat={deleteChat}
@@ -373,6 +387,7 @@ export function App() {
         <TerminalView
           termRef={shownTerm}
           info={shownInfo}
+          theme={theme}
           onNotice={notify}
           onClosed={() => setView({ kind: 'chat' })}
           onOpenFiles={(kind) => void openFiles(kind, shownTerm.machine, shownInfo?.cwd)}
@@ -383,7 +398,8 @@ export function App() {
       <div className="notices" aria-live="polite">
         {notices.map((n) => (
           <div key={n.id} className={`notice ${n.tone}`}>
-            {n.text}
+            <ToneIcon tone={n.tone} />
+            <span className="notice-text">{n.text}</span>
           </div>
         ))}
       </div>

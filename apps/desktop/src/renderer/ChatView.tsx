@@ -5,6 +5,7 @@ import { PROVIDERS, PROVIDER_ORDER } from '@diptych/protocol/providers.js';
 import type { Chat, ChatMessage, ModelInfo, ProviderId, ProviderStatus, Settings } from '@diptych/protocol/types.js';
 import { api } from './api.js';
 import { shortCount } from './chats.js';
+import { BulbIcon, ChatIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, Logo, SendIcon, StopIcon } from './icons.js';
 import { Markdown } from './Markdown.js';
 
 interface Props {
@@ -37,22 +38,38 @@ function Message({ m, live, settings }: { m: ChatMessage; live: boolean; setting
     );
   }
   const thinking = live && !m.content;
+  const writing = live && !m.content && !m.reasoning;
   return (
     <div className="msg assistant">
-      {m.reasoning ? (
-        <details className="thinking" open={thinking}>
-          <summary>{thinking ? 'Thinking…' : 'Thought it through'}</summary>
-          <div className="thinking-text">{m.reasoning}</div>
-        </details>
-      ) : null}
-      {m.content ? <Markdown text={m.content} /> : null}
-      {live && !m.content && !m.reasoning ? <div className="typing" aria-label="Writing">
-          <span />
-          <span />
-          <span />
-        </div> : null}
-      {m.error ? <div className="msg-error">{m.error}</div> : null}
-      {!live ? <Meta m={m} settings={settings} /> : null}
+      <div className="avatar">
+        <Logo size={16} />
+      </div>
+      <div className="reply-col">
+        {m.reasoning ? (
+          <details className="thinking" open={thinking}>
+            <summary>
+              <BulbIcon size={14} />
+              {thinking ? 'Thinking…' : 'Thought it through'}
+              <ChevronRightIcon size={13} className="chev" />
+            </summary>
+            <div className="thinking-text">{m.reasoning}</div>
+          </details>
+        ) : null}
+        {m.content || writing ? (
+          <div className="reply">
+            {m.content ? <Markdown text={m.content} /> : null}
+            {writing ? (
+              <div className="typing" aria-label="Writing">
+                <span />
+                <span />
+                <span />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {m.error ? <div className="msg-error">{m.error}</div> : null}
+        {!live ? <Meta m={m} settings={settings} /> : null}
+      </div>
     </div>
   );
 }
@@ -144,7 +161,8 @@ function ModelPicker({ settings, providers, onNotice }: Pick<Props, 'settings' |
   return (
     <div className="picker" ref={boxRef}>
       {meta.supportsThinking ? (
-        <button type="button" className={`chip${settings.thinking ? ' on' : ''}`} onClick={toggleThinking} title="Let the model think before it answers">
+        <button type="button" className={`chip${settings.thinking ? ' on' : ''}`} onClick={toggleThinking} title="Let the model think before it answers" aria-pressed={settings.thinking}>
+          <BulbIcon size={14} />
           Thinking {settings.thinking ? 'on' : 'off'}
         </button>
       ) : null}
@@ -152,7 +170,7 @@ function ModelPicker({ settings, providers, onNotice }: Pick<Props, 'settings' |
         <span className="provider">{meta.label}</span>
         <span className="sep">·</span>
         <span>{labels[`${settings.provider}/${settings.model}`] ?? settings.model}</span>
-        <span className="caret">▾</span>
+        <ChevronDownIcon size={14} className="caret" />
       </button>
       {open ? (
         <div className="menu" role="listbox">
@@ -183,6 +201,7 @@ function ModelPicker({ settings, providers, onNotice }: Pick<Props, 'settings' |
                   <button type="button" key={m.id} role="option" aria-selected={current} className={`menu-item${current ? ' current' : ''}`} onClick={() => choose(m)}>
                     <span className="menu-label">{m.label}</span>
                     {m.note ? <span className="menu-hint">{m.note}</span> : null}
+                    {current ? <CheckIcon size={14} className="menu-check" /> : null}
                   </button>
                 );
               })}
@@ -231,7 +250,12 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
   return (
     <main className="view chat">
       <header className="bar">
-        <h1 className="title">{chat.messages.length ? chat.title : 'New chat'}</h1>
+        <div className="crumbs">
+          <ChatIcon className="crumb-icon" />
+          <span className="crumb">Chats</span>
+          <span className="slash">/</span>
+          <h1 className="title">{chat.messages.length ? chat.title : 'New chat'}</h1>
+        </div>
         <ModelPicker settings={settings} providers={providers} onNotice={onNotice} />
       </header>
       <div
@@ -245,7 +269,9 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
         <div className="column">
           {chat.messages.length === 0 ? (
             <div className="empty">
-              <div className="empty-mark">◧</div>
+              <div className="logo-tile">
+                <Logo size={30} />
+              </div>
               <h2>Start a chat</h2>
               <p>
                 {configured
@@ -284,12 +310,12 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
               }}
             />
             {streaming ? (
-              <button type="button" className="send stop" onClick={onStop} title="Stop the reply (Esc)">
-                Stop
+              <button type="button" className="send stop" onClick={onStop} title="Stop the reply (Esc)" aria-label="Stop">
+                <StopIcon />
               </button>
             ) : (
-              <button type="button" className="send" onClick={() => void send()} disabled={!draft.trim() || !connected} title="Send (Enter)">
-                Send
+              <button type="button" className="send" onClick={() => void send()} disabled={!draft.trim() || !connected} title="Send (Enter)" aria-label="Send">
+                <SendIcon />
               </button>
             )}
           </div>
