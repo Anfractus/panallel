@@ -209,6 +209,25 @@ function listen(channel: string, fn: (...args: unknown[]) => void, allowed: (e: 
   });
 }
 
+/**
+ * Installs diptych-core from its latest release. Automated checks of an
+ * unpackaged app may name another release folder (on this computer).
+ */
+const CORE_RELEASE = TESTING && !app.isPackaged ? process.env.DIPTYCH_CORE_LATEST || undefined : undefined;
+const PROGRESS_MS = 100;
+function installCore(): Promise<string> {
+  let last = 0;
+  return terminals().install({
+    from: CORE_RELEASE,
+    onProgress: (p) => {
+      const done = p.total !== undefined && p.received >= p.total;
+      if (!done && Date.now() - last < PROGRESS_MS) return;
+      last = Date.now();
+      send('term:install', p);
+    },
+  });
+}
+
 function terminals(): TerminalHub {
   hub ??= new TerminalHub({
     list: (groups) => send('term:list', groups),
@@ -228,6 +247,7 @@ function registerRequests(): void {
   handle('chat:call', (method, params) => chat.call(method, params));
 
   handle('term:missing', () => terminals().missing());
+  handle('term:install-core', () => installCore());
   handle('term:list', () => terminals().groups());
   listen('term:refresh', () => terminals().refresh());
   handle('term:create', (machine, cols, rows) => terminals().create(check.machine(machine), check.size(cols, rows)));

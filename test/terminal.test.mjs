@@ -51,15 +51,25 @@ async function until(check, what, ms = 10000) {
   }
 }
 
-test('diptych-core is found through DIPTYCH_CORE or absolute PATH entries only', () => {
+test('diptych-core is found through DIPTYCH_CORE, absolute PATH entries, then where it is installed', () => {
+  const name = process.platform === 'win32' ? 'diptych-core.exe' : 'diptych-core';
   const dir = tempDir('diptych-core-bin-');
-  const exe = path.join(dir, process.platform === 'win32' ? 'diptych-core.exe' : 'diptych-core');
+  const exe = path.join(dir, name);
   fs.writeFileSync(exe, '');
   fs.chmodSync(exe, 0o755);
-  assert.deepEqual(findCore({ PATH: ['relative', dir].join(path.delimiter) }), { file: exe });
-  assert.equal(findCore({ PATH: 'relative' }), undefined);
-  assert.deepEqual(findCore({ DIPTYCH_CORE: exe, PATH: '' }), { file: exe });
-  assert.equal(findCore({ DIPTYCH_CORE: path.join(dir, 'missing'), PATH: dir }), undefined);
+  const installDir = tempDir('diptych-core-installed-');
+  const none = { DIPTYCH_CORE_INSTALL_DIR: installDir };
+  assert.deepEqual(findCore({ ...none, PATH: ['relative', dir].join(path.delimiter) }), { file: exe });
+  assert.equal(findCore({ ...none, PATH: 'relative' }), undefined);
+  assert.deepEqual(findCore({ ...none, DIPTYCH_CORE: exe, PATH: '' }), { file: exe });
+  assert.equal(findCore({ ...none, DIPTYCH_CORE: path.join(dir, 'missing'), PATH: dir }), undefined);
+  // Installed, but not on PATH.
+  const installed = path.join(installDir, name);
+  fs.writeFileSync(installed, '');
+  fs.chmodSync(installed, 0o755);
+  assert.deepEqual(findCore({ ...none, PATH: 'relative' }), { file: installed });
+  assert.deepEqual(findCore({ ...none, PATH: dir }), { file: exe }, 'PATH comes first');
+  assert.equal(findCore({ ...none, DIPTYCH_CORE: path.join(dir, 'missing'), PATH: '' }), undefined, 'DIPTYCH_CORE is not second-guessed');
 });
 
 test('Frames are read across chunk boundaries', () => {

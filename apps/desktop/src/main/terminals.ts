@@ -2,10 +2,12 @@
 // machine), the list of terminals, and the one terminal on screen. Terminals
 // live in diptych-core; closing the window leaves them running.
 import os from 'node:os';
+import path from 'node:path';
 import { activityOf, needsAttention } from '@diptych/client/terminal/activity.js';
 import { Attachment, CoreErrorCode, coreMissingMessage, findCore, type CoreCommand, type CoreError, type ProgramStatus } from '@diptych/client/terminal/core.js';
+import { addToUserPath, coreAsset, coreInstallDir, coreVersion, installCommand, installCore, INSTALL_GUIDE, putCoreOnPath, type InstallProgress } from '@diptych/client/terminal/install.js';
 import { CoreLink, listMachines, type Term, type TermRef } from '@diptych/client/terminal/link.js';
-import { HISTORY_LINES, type AttachResult, type TermEvent, type TermGroup, type Tone } from '../shared/api.js';
+import { HISTORY_LINES, type AttachResult, type CoreAbsent, type TermEvent, type TermGroup, type Tone } from '../shared/api.js';
 
 export interface HubHandlers {
   list: (groups: TermGroup[]) => void;
@@ -31,8 +33,21 @@ interface Shown {
   ended: boolean;
 }
 
+export interface InstallHow {
+  /** The folder with the release's files: the latest release when left out. */
+  from?: string;
+  onProgress?: (p: InstallProgress) => void;
+  /** Reads the installed program's version; fails when it does not start. */
+  version?: (file: string) => Promise<string>;
+  /** Puts the install folder on the user's PATH (Windows). */
+  addToPath?: (dir: string) => Promise<boolean>;
+}
+
 export class TerminalHub {
-  readonly core: CoreCommand | undefined;
+  private coreCmd: CoreCommand | undefined;
+  /** diptych-core is looked for again until it is there, unless the hub was given one (or none). */
+  private readonly looks: boolean;
+  private installing: Promise<string> | null = null;
   private readonly links = new Map<string, CoreLink>();
   /** Per link and terminal, the newest status already seen, so each one is told once. */
   private readonly noted = new Map<string, Map<string, number>>();
@@ -56,14 +71,84 @@ export class TerminalHub {
     opts: { core?: CoreCommand | null; env?: NodeJS.ProcessEnv } = {},
   ) {
     this.env = opts.env ?? process.env;
-    this.core = opts.core === undefined ? findCore(this.env) : (opts.core ?? undefined);
-    if (this.core) this.links.set('', new CoreLink(this.core, undefined, (l) => this.changed(l)));
+    this.looks = opts.core === undefined;
+    const core = this.looks ? findCore(this.env) : (opts.core ?? undefined);
+    if (core) this.useCore(core);
     this.timer = setInterval(() => this.tick(), POLL_MS);
   }
 
-  /** Why there are no terminals, or null when diptych-core is there. */
-  missing(): string | null {
-    return this.core ? null : coreMissingMessage(this.env);
+  /** How diptych-core is run, when it is there. */
+  get core(): CoreCommand | undefined {
+    return this.coreCmd;
+  }
+
+  /** Runs terminals through `core` from now on. */
+  private useCore(core: CoreCommand): void {
+    this.coreCmd = core;
+    // Terminals started from now on find the same diptych-core. (On Windows a
+    // terminal's PATH comes from the user's saved settings, which installing
+    // diptych-core updates.)
+    if (this.looks) putCoreOnPath(core.file, this.env);
+    this.links.set('', new CoreLink(core, undefined, (l) => this.changed(l)));
+  }
+
+  /** diptych-core turned up: show its terminals. */
+  private found(core: CoreCommand): void {
+    this.useCore(core);
+    this.links.get('')?.refresh();
+    this.on.list(this.groups());
+  }
+
+  /** Why there are no terminals, or null when diptych-core is there. Looks for it again first. */
+  missing(): CoreAbsent | null {
+    if (!this.coreCmd && this.looks) {
+      const core = findCore(this.env);
+      if (core) this.found(core);
+    }
+    if (this.coreCmd) return null;
+    return {
+      message: coreMissingMessage(this.env),
+      canInstall: this.canInstall(),
+      folder: coreInstallDir(this.env),
+      command: installCommand(),
+      guide: INSTALL_GUIDE,
+    };
+  }
+
+  private canInstall(): boolean {
+    return this.looks && !this.env.DIPTYCH_CORE && coreAsset() !== undefined;
+  }
+
+  /**
+   * Installs diptych-core from its latest release and runs terminals through
+   * it. Resolves to what to tell the user. One install at a time.
+   */
+  install(how: InstallHow = {}): Promise<string> {
+    if (this.coreCmd) return Promise.resolve('diptych-core is already installed.');
+    if (!this.canInstall()) return Promise.reject(new Error(coreMissingMessage(this.env)));
+    this.installing ??= this.installNow(how).finally(() => {
+      this.installing = null;
+    });
+    return this.installing;
+  }
+
+  private async installNow(how: InstallHow): Promise<string> {
+    const { file } = await installCore({ from: how.from, env: this.env, onProgress: how.onProgress });
+    const dir = path.dirname(file);
+    let version: string;
+    try {
+      version = await (how.version ?? coreVersion)(file);
+    } catch {
+      throw new Error(
+        process.platform === 'win32'
+          ? `diptych-core is in ${dir}, but Windows did not let it start. If Smart App Control is on, it blocks diptych-core, which is not code-signed yet.`
+          : `diptych-core is in ${dir}, but it did not start on this computer.`,
+      );
+    }
+    // So diptych-core runs from any terminal too. Not having it there is no failure.
+    if (!this.env.DIPTYCH_CORE_NO_PATH) await (how.addToPath ?? addToUserPath)(dir).catch(() => false);
+    if (!this.coreCmd) this.found({ file });
+    return `${version} is installed.`;
   }
 
   groups(): TermGroup[] {

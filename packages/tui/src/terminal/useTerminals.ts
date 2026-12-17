@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStdin, useStdout } from 'ink';
 import { activityOf, needsAttention } from '@diptych/client/terminal/activity.js';
 import { Attachment, CoreError, CoreErrorCode, coreMissingMessage, findCore, type ProgramStatus, type TerminalInfo } from '@diptych/client/terminal/core.js';
+import { putCoreOnPath } from '@diptych/client/terminal/install.js';
 import { CoreLink, listMachines, type LinkState, type Term, type TermRef } from '@diptych/client/terminal/link.js';
 import { MOUSE_OFF, encodeMouse, mouseOn, splitMouse, type MouseEvent } from './mouse.js';
 import { LEAVE_KEY, TermScreen, translateInput } from './screen.js';
@@ -86,7 +87,12 @@ export interface TerminalsOptions {
 const here = (machine: string | undefined) => (machine ? ` on ${machine}` : '');
 
 export function useTerminals(opts: TerminalsOptions) {
-  const core = useMemo(() => findCore(), []);
+  const core = useMemo(() => {
+    const found = findCore();
+    // Terminals started from here find the same diptych-core.
+    if (found) putCoreOnPath(found.file);
+    return found;
+  }, []);
   const { stdin } = useStdin();
   const { stdout } = useStdout();
   // One link per diptych-core: '' for this computer, then each machine by name.

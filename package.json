@@ -22,7 +22,7 @@
     "build": "tsc -b && tsc -p apps/desktop/src/renderer",
     "start": "node packages/tui/dist/index.js",
     "dev": "tsc -b && node packages/tui/dist/index.js",
-    "test": "tsc -b && tsc -p apps/desktop/src/renderer && node --test test/host.test.mjs test/service.test.mjs test/tui.test.mjs test/terminal.test.mjs test/files.test.mjs test/changes.test.mjs test/desktop.test.mjs",
+    "test": "tsc -b && tsc -p apps/desktop/src/renderer && node --test test/host.test.mjs test/service.test.mjs test/tui.test.mjs test/terminal.test.mjs test/files.test.mjs test/changes.test.mjs test/install.test.mjs test/desktop.test.mjs",
     "desktop": "tsc -b && npm run build -w @diptych/desktop && npm start -w @diptych/desktop",
     "desktop:dev": "tsc -b && npm run dev -w @diptych/desktop"
   },

@@ -1639,3 +1639,54 @@ kbd {
 .menu-link:hover {
   text-decoration: underline;
 }
+
+/* Installing diptych-core from the sidebar. */
+.core-setup .side-note {
+  line-height: 1.45;
+}
+
+.core-install {
+  display: block;
+  width: calc(100% - 20px);
+  margin: 8px 10px 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+}
+
+.core-install:disabled {
+  opacity: 0.75;
+  cursor: progress;
+}
+
+.core-progress {
+  height: 3px;
+  margin: 0 10px 6px;
+  border-radius: 2px;
+  background: var(--raised-2);
+  overflow: hidden;
+}
+
+.core-progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+
+.side-note.bad {
+  color: var(--err);
+  overflow-wrap: anywhere;
+}
+
+.text-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.text-link:hover {
+  text-decoration: underline;
+}

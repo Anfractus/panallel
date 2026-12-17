@@ -6,6 +6,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { installCommand, installedCore } from './install.js';
 
 export const CORE_PROTOCOL = 1;
 
@@ -135,9 +136,19 @@ export type WatchEvent = { event: 'file.changed'; paths: string[] } | { event: '
 
 const EXE = process.platform === 'win32' ? 'diptych-core.exe' : 'diptych-core';
 
+function runnable(file: string): boolean {
+  try {
+    const st = fs.statSync(file);
+    return st.isFile() && (process.platform === 'win32' || (st.mode & 0o111) !== 0);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Finds diptych-core: `DIPTYCH_CORE` when set, otherwise the first match on PATH.
- * Only absolute PATH entries are searched, so a copy in the current folder is never run.
+ * Finds diptych-core: `DIPTYCH_CORE` when set, otherwise the first match on
+ * PATH, otherwise where its installer puts it. Only absolute PATH entries are
+ * searched, so a copy in the current folder is never run.
  */
 export function findCore(env: NodeJS.ProcessEnv = process.env): CoreCommand | undefined {
   const fromEnv = env.DIPTYCH_CORE;
@@ -145,20 +156,16 @@ export function findCore(env: NodeJS.ProcessEnv = process.env): CoreCommand | un
   for (const dir of (env.PATH ?? env.Path ?? '').split(path.delimiter)) {
     if (!dir || !path.isAbsolute(dir)) continue;
     const file = path.join(dir, EXE);
-    try {
-      const st = fs.statSync(file);
-      if (st.isFile() && (process.platform === 'win32' || (st.mode & 0o111) !== 0)) return { file };
-    } catch {
-      // not here
-    }
+    if (runnable(file)) return { file };
   }
-  return undefined;
+  const installed = installedCore(env);
+  return runnable(installed) ? { file: installed } : undefined;
 }
 
 export function coreMissingMessage(env: NodeJS.ProcessEnv = process.env): string {
   return env.DIPTYCH_CORE
     ? `diptych-core was not found at ${env.DIPTYCH_CORE} (set by DIPTYCH_CORE).`
-    : 'Terminals need diptych-core. Install it and make sure it is on your PATH, or set DIPTYCH_CORE to its path.';
+    : `Terminals need diptych-core. Install it with: ${installCommand()}`;
 }
 
 // Attach frames: kind u8, length u32 little-endian, payload.

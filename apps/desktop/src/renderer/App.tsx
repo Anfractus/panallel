@@ -5,13 +5,13 @@ import type { Preview } from '@diptych/client/files/browser.js';
 import type { DiffView } from '@diptych/client/files/changes.js';
 import type { TermRef } from '@diptych/client/terminal/link.js';
 import type { Chat, ChatSummary, ProviderStatus, Settings } from '@diptych/protocol/types.js';
-import type { FilesAction, FilesKind, FilesState, TermGroup, Tone } from '../shared/api.js';
+import type { CoreAbsent, FilesAction, FilesKind, FilesState, TermGroup, Tone } from '../shared/api.js';
 import { api } from './api.js';
 import { ChangesPane } from './ChangesPane.js';
 import { ChatView } from './ChatView.js';
 import { FilesPane } from './FilesPane.js';
 import { applyDelta, draftChat, withChat } from './chats.js';
-import { Sidebar } from './Sidebar.js';
+import { Sidebar, type CoreSetup } from './Sidebar.js';
 import { TerminalView } from './TerminalView.js';
 
 type MainView = { kind: 'chat' } | { kind: 'terminal'; ref: TermRef };
@@ -54,7 +54,10 @@ export function App() {
   const [streamingIndex, setStreamingIndex] = useState<number | undefined>(undefined);
   const [connected, setConnected] = useState(true);
   const [groups, setGroups] = useState<TermGroup[]>([]);
-  const [coreMissing, setCoreMissing] = useState<string | null>(null);
+  const [coreMissing, setCoreMissing] = useState<CoreAbsent | null>(null);
+  const [coreSetup, setCoreSetup] = useState<CoreSetup>({ busy: false });
+  const coreMissingRef = useRef(coreMissing);
+  coreMissingRef.current = coreMissing;
   const [view, setView] = useState<View>({ kind: 'chat' });
   const [files, setFiles] = useState<FilesShown | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -67,6 +70,28 @@ export function App() {
     setNotices((list) => [...list.slice(-3), { id, text, tone }]);
     setTimeout(() => setNotices((list) => list.filter((n) => n.id !== id)), tone === 'error' ? 10000 : 6000);
   }, []);
+
+  /** Whether diptych-core is there; once it is, its terminals are shown. */
+  const checkCore = useCallback(async () => {
+    const why = await api.terminals.missing().catch(() => coreMissingRef.current);
+    setCoreMissing(why);
+    if (why) return;
+    // The window may have been opened again: start from what is known, then look again.
+    void api.terminals.list().then(setGroups, () => undefined);
+    api.terminals.refresh();
+  }, []);
+
+  const installCore = useCallback(async () => {
+    setCoreSetup({ busy: true });
+    try {
+      const said = await api.terminals.installCore();
+      setCoreSetup({ busy: false });
+      notify(said, 'ok');
+      await checkCore();
+    } catch (err) {
+      setCoreSetup({ busy: false, error: (err as Error).message });
+    }
+  }, [checkCore, notify]);
 
   /** Puts a chat on screen, with the position of its reply if one is being written. */
   const showChat = useCallback((chat: Chat, streaming?: { index: number; seq: number }) => {
@@ -185,21 +210,20 @@ export function App() {
         }
         setFiles((prev) => mergeFiles(prev, s));
       }),
+      api.terminals.onInstall((p) => setCoreSetup((s) => (s.busy ? { ...s, progress: p } : s))),
     ];
-    void api.terminals.missing().then((why) => {
-      setCoreMissing(why);
-      if (why) return;
-      // The window may have been opened again: start from what is known, then look again.
-      void api.terminals.list().then(setGroups, () => undefined);
-      api.terminals.refresh();
-    });
-    const onFocus = () => api.terminals.refresh();
+    void checkCore();
+    const onFocus = () => {
+      // diptych-core may have been installed elsewhere in the meantime.
+      if (coreMissingRef.current) void checkCore();
+      else api.terminals.refresh();
+    };
     window.addEventListener('focus', onFocus);
     return () => {
       offs.forEach((off) => off());
       window.removeEventListener('focus', onFocus);
     };
-  }, []);
+  }, [checkCore]);
 
   const newChat = useCallback(() => {
     const fresh = draftChat();
@@ -326,6 +350,8 @@ export function App() {
       <Sidebar
         groups={groups}
         coreMissing={coreMissing}
+        coreSetup={coreSetup}
+        onInstallCore={() => void installCore()}
         chats={chats}
         busyChats={busyChats}
         shownTerm={shownTerm}

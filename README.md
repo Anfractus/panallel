@@ -34,7 +34,7 @@ You need [Node.js](https://nodejs.org) 20.6 or newer.
 
 ```bash
 git clone https://github.com/Anfractus/diptych.git
-cd Diptych
+cd diptych
 npm install
 npm run build
 npm link        # makes the `diptych` command available everywhere
@@ -69,9 +69,22 @@ Type `/key openai`, paste a key from [platform.openai.com](https://platform.open
 
 Diptych can open real shell terminals next to your chats. Terminals are run by [diptych-core](https://github.com/Anfractus/diptych-core), a small program that keeps them alive in the background: close Diptych, even close your terminal window, and your builds, servers and agents keep running.
 
-1. [Download diptych-core](https://github.com/Anfractus/diptych-core/releases/latest) for your system and put it on your `PATH` (or set `DIPTYCH_CORE` to its full path).
-2. In Diptych, type `/terminal`, or press `tab` and pick **+ New terminal**. The terminal opens in the folder you started Diptych from, running your usual shell.
-3. Everything you type goes to the terminal, `ctrl+c` included. Press `ctrl+]` to step back to the list, where `enter` opens a chat or another terminal and `x` closes the selected terminal.
+Install diptych-core with one line. On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/Anfractus/diptych-core/main/install.ps1 | iex
+```
+
+On macOS and Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Anfractus/diptych-core/main/install.sh | sh
+```
+
+The script downloads the latest release for your system, checks it against the release's checksums and installs it where Diptych finds it: on your `PATH` on Windows, in `~/.local/bin` on macOS and Linux. Run it again to update. You can also [download it yourself](https://github.com/Anfractus/diptych-core/releases/latest) and put it on your `PATH`, or set `DIPTYCH_CORE` to its full path. diptych-core is not code-signed yet, so with Windows' Smart App Control on it can't run for now; [its README](https://github.com/Anfractus/diptych-core#install) has the details.
+
+1. In Diptych, type `/terminal`, or press `tab` and pick **+ New terminal**. The terminal opens in the folder you started Diptych from, running your usual shell.
+2. Everything you type goes to the terminal, `ctrl+c` included. Press `ctrl+]` to step back to the list, where `enter` opens a chat or another terminal and `x` closes the selected terminal.
 
 Scroll back with the mouse wheel or `shift+pgup` to see the terminal's whole history, including everything printed while Diptych was closed. Move with `↑ ↓ pgup pgdn`, press `esc` to return, or just keep typing: you are taken back and the key goes to the program.
 
@@ -212,6 +225,8 @@ To try the desktop app (it needs Node 22.12 or newer; the first run downloads El
 npm run desktop       # builds and opens it
 npm run desktop:dev   # changes to the window show up as you save
 ```
+
+Without diptych-core, the desktop app offers to install it for you, in the same place the install script uses.
 
 On macOS and Linux you can also drive the full interface in a virtual terminal and save screenshots of every step:
 

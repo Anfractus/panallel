@@ -30,6 +30,8 @@ const api: DiptychApi = {
   },
   terminals: {
     missing: () => invoke('term:missing'),
+    installCore: () => invoke('term:install-core'),
+    onInstall: (fn) => listen('term:install', fn),
     list: () => invoke('term:list'),
     onList: (fn) => listen('term:list', fn),
     refresh: () => ipcRenderer.send('term:refresh'),

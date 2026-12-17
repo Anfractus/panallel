@@ -4,14 +4,16 @@ import { ACTIVITY_MARK, WAITING_MARK, activityOf, cleanText } from '@diptych/cli
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import { terminalName } from '@diptych/client/terminal/names.js';
 import type { ChatSummary } from '@diptych/protocol/types.js';
-import type { FilesKind, TermGroup } from '../shared/api.js';
+import type { CoreAbsent, FilesKind, InstallProgress, TermGroup } from '../shared/api.js';
 import { api } from './api.js';
 import { ChangesIcon, FolderIcon, GearIcon } from './icons.js';
 
 interface Props {
   groups: TermGroup[];
   /** Why there are no terminals, when diptych-core is not installed. */
-  coreMissing: string | null;
+  coreMissing: CoreAbsent | null;
+  coreSetup: CoreSetup;
+  onInstallCore: () => void;
   chats: ChatSummary[];
   busyChats: Set<string>;
   shownTerm: TermRef | null;
@@ -23,6 +25,56 @@ interface Props {
   onOpenTerm: (ref: TermRef) => void;
   /** `where`: a folder; the machine's home folder when left out. */
   onOpenFiles: (kind: FilesKind, machine: string | undefined, where?: string) => void;
+}
+
+/** Installing diptych-core from the window. */
+export interface CoreSetup {
+  busy: boolean;
+  progress?: InstallProgress;
+  error?: string;
+}
+
+/** Terminals need diptych-core: offer to install it, or say why not. */
+function CoreSetupNote({ absent, setup, onInstall }: { absent: CoreAbsent; setup: CoreSetup; onInstall: () => void }) {
+  if (!absent.canInstall) {
+    return (
+      <section className="group">
+        <h2 className="group-head">Terminals</h2>
+        <p className="side-note" title={absent.message}>
+          {absent.message}
+        </p>
+      </section>
+    );
+  }
+  const { progress } = setup;
+  const pct = progress?.total ? Math.min(100, Math.floor((progress.received / progress.total) * 100)) : undefined;
+  const label = setup.busy ? (pct === undefined ? 'Installing…' : `Installing… ${pct}%`) : setup.error ? 'Try again' : 'Install diptych-core';
+  return (
+    <section className="group core-setup" aria-label="Set up terminals">
+      <h2 className="group-head">Terminals</h2>
+      <p className="side-note">Terminals run in diptych-core, a small program that keeps them going after the window closes.</p>
+      <button type="button" className="primary core-install" disabled={setup.busy} onClick={onInstall} title={`Installs its latest release in ${absent.folder}`}>
+        {label}
+      </button>
+      {setup.busy && (
+        <div className="core-progress" role="progressbar" aria-label="Installing diptych-core" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? 0}>
+          <span style={{ width: `${pct ?? 0}%` }} />
+        </div>
+      )}
+      {setup.error && (
+        <p className="side-note bad" role="alert">
+          {setup.error}
+        </p>
+      )}
+      <p className="side-note">
+        Or{' '}
+        <button type="button" className="text-link" onClick={() => api.openLink(absent.guide)}>
+          install it yourself
+        </button>
+        .
+      </p>
+    </section>
+  );
 }
 
 function TermMark({ t }: { t: Term }) {
@@ -53,12 +105,7 @@ export function Sidebar(p: Props) {
       </button>
       <div className="side-scroll">
         {p.coreMissing ? (
-          <section className="group">
-            <h2 className="group-head">Terminals</h2>
-            <p className="side-note" title={p.coreMissing}>
-              Terminals need diptych-core. {p.coreMissing}
-            </p>
-          </section>
+          <CoreSetupNote absent={p.coreMissing} setup={p.coreSetup} onInstall={p.onInstallCore} />
         ) : (
           p.groups.map((g) => {
             const head = groupTitle(g, many);

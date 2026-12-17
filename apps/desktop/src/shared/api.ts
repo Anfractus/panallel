@@ -94,6 +94,27 @@ export type FilesState =
       diff: DiffView | null;
     });
 
+/** Why there are no terminals: diptych-core is not on this computer. */
+export interface CoreAbsent {
+  /** What to tell the user. */
+  message: string;
+  /** The app can install it from its latest release. */
+  canInstall: boolean;
+  /** Where it goes. */
+  folder: string;
+  /** The command that installs it from a terminal. */
+  command: string;
+  /** A page on installing it by hand. */
+  guide: string;
+}
+
+/** How far installing diptych-core got. */
+export interface InstallProgress {
+  received: number;
+  /** Bytes in all, when known. */
+  total?: number;
+}
+
 export interface DiptychApi {
   platform: string;
   /** Set for automated checks: the terminal is drawn so its text can be read. */
@@ -105,8 +126,11 @@ export interface DiptychApi {
     onStatus(fn: (status: 'lost' | 'back') => void): () => void;
   };
   terminals: {
-    /** Why there are no terminals, when diptych-core is not installed. */
-    missing(): Promise<string | null>;
+    /** Why there are no terminals, when diptych-core is not installed. Looks for it again. */
+    missing(): Promise<CoreAbsent | null>;
+    /** Installs diptych-core from its latest release. Resolves to what to tell the user. */
+    installCore(): Promise<string>;
+    onInstall(fn: (p: InstallProgress) => void): () => void;
     /** The terminals as known now; changes come through onList. */
     list(): Promise<TermGroup[]>;
     onList(fn: (groups: TermGroup[]) => void): () => void;

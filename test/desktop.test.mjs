@@ -3,11 +3,14 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CoreChannel } from '../packages/client/dist/terminal/core.js';
+import { coreAsset, installCommand, installedCore } from '../packages/client/dist/terminal/install.js';
 import { Accounts } from '../apps/desktop/dist/main/accounts.js';
 import { ChatBridge } from '../apps/desktop/dist/main/chat.js';
 import * as check from '../apps/desktop/dist/main/checks.js';
@@ -221,11 +224,94 @@ test('Keys and sign-in pick the provider to use, as the terminal app does', asyn
 test('Without diptych-core, the hub says how to get it', async () => {
   const r = recorder();
   const hub = new TerminalHub(r.handlers, { core: null, env: { PATH: '' } });
-  assert.match(hub.missing(), /diptych-core/);
+  const absent = hub.missing();
+  assert.match(absent.message, /diptych-core/);
+  assert.equal(absent.canInstall, false, 'a hub given no diptych-core does not install one');
+  assert.equal(absent.command, installCommand());
+  assert.match(absent.guide, /^https:\/\/github\.com\/Anfractus\/diptych-core#install$/);
   assert.deepEqual(hub.groups(), []);
   await assert.rejects(hub.create(undefined, { cols: 80, rows: 24 }), /diptych-core/);
   await assert.rejects(hub.attach(1, { id: '1' }, { cols: 80, rows: 24 }), /diptych-core/);
+  await assert.rejects(hub.install(), /diptych-core/);
   hub.close();
+
+  // DIPTYCH_CORE names a program that is not there: that is not second-guessed.
+  const named = new TerminalHub(recorder().handlers, { env: { PATH: '', DIPTYCH_CORE: path.join(tempDir('diptych-none-'), 'diptych-core') } });
+  assert.equal(named.missing().canInstall, false);
+  assert.match(named.missing().message, /set by DIPTYCH_CORE/);
+  named.close();
+});
+
+test('The hub installs diptych-core once, and shows its terminals', { skip: !coreAsset() && 'no ready-made diptych-core for this system' }, async () => {
+  const program = crypto.randomBytes(2000);
+  const files = {
+    [coreAsset()]: program,
+    SHA256SUMS: Buffer.from(`${crypto.createHash('sha256').update(program).digest('hex')}  ${coreAsset()}\n`),
+  };
+  let downloads = 0;
+  const server = http.createServer((req, res) => {
+    const body = files[req.url.slice(1)];
+    if (req.url.slice(1) === coreAsset()) downloads++;
+    if (!body) res.writeHead(404).end();
+    else res.writeHead(200, { 'content-length': body.length }).end(body);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const from = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const env = { PATH: '', DIPTYCH_CORE_INSTALL_DIR: tempDir('diptych-desktop-install-') };
+    const r = recorder();
+    const hub = new TerminalHub(r.handlers, { env });
+    const absent = hub.missing();
+    assert.equal(absent.canInstall, true);
+    assert.equal(absent.folder, env.DIPTYCH_CORE_INSTALL_DIR);
+
+    // A program that does not start is said so, and nothing is used.
+    await assert.rejects(hub.install({ from, version: () => Promise.reject(new Error('blocked')), addToPath: async () => true }), process.platform === 'win32' ? /Windows did not let it start\. If Smart App Control is on/ : /did not start on this computer/);
+    assert.equal(hub.core, undefined);
+    fs.rmSync(installedCore(env));
+
+    const progress = [];
+    const added = [];
+    const how = {
+      from,
+      onProgress: (p) => progress.push(p),
+      version: async () => 'diptych-core 9.9.9',
+      addToPath: async (dir) => (added.push(dir), true),
+    };
+    const [one, two] = await Promise.all([hub.install(how), hub.install(how)]);
+    assert.equal(one, 'diptych-core 9.9.9 is installed.');
+    assert.equal(two, one);
+    assert.equal(downloads, 2, 'one download for the failed try, one for both of these');
+    assert.ok(fs.readFileSync(installedCore(env)).equals(program));
+    assert.deepEqual(progress.at(-1), { received: program.length, total: program.length });
+    assert.deepEqual(added, [env.DIPTYCH_CORE_INSTALL_DIR]);
+    assert.deepEqual(hub.core, { file: installedCore(env) });
+    assert.equal(env.PATH.split(path.delimiter)[0], env.DIPTYCH_CORE_INSTALL_DIR, 'terminals started from now on find it');
+    assert.equal(hub.missing(), null);
+    assert.deepEqual(r.lists.at(-1).map((g) => g.machine), [undefined], 'this computer is listed');
+    assert.equal(await hub.install(how), 'diptych-core is already installed.');
+    assert.equal(downloads, 2);
+    hub.close();
+
+    // Left alone, the PATH stays as it is.
+    const quiet = { PATH: '', DIPTYCH_CORE_INSTALL_DIR: tempDir('diptych-desktop-install-'), DIPTYCH_CORE_NO_PATH: '1' };
+    const hub2 = new TerminalHub(recorder().handlers, { env: quiet });
+    let asked = false;
+    await hub2.install({ from, version: async () => 'diptych-core 9.9.9', addToPath: async () => (asked = true) });
+    assert.equal(asked, false);
+    hub2.close();
+
+    // One installed elsewhere is found when the window looks again.
+    const later = { PATH: '', DIPTYCH_CORE_INSTALL_DIR: tempDir('diptych-desktop-install-') };
+    const hub3 = new TerminalHub(recorder().handlers, { env: later });
+    assert.notEqual(hub3.missing(), null);
+    fs.writeFileSync(installedCore(later), program, { mode: 0o755 });
+    assert.equal(hub3.missing(), null);
+    assert.deepEqual(hub3.core, { file: installedCore(later) });
+    hub3.close();
+  } finally {
+    server.close();
+  }
 });
 
 test('The hub starts, shows, types into, resizes and closes terminals', async () => {
