@@ -595,13 +595,21 @@ export function SettingsPage() {
 
   return (
     <div className="modal">
-      <header className="modal-head">
-        <h2>Settings</h2>
-        <button type="button" className="icon modal-close" aria-label="Close settings" title="Close (Esc)" onClick={() => api.close()}>
+      <div className="set-brand">
+        <Logo size={20} />
+        <span className="brand-name">Settings</span>
+      </div>
+      <div className="bar set-bar">
+        <div className="crumbs">
+          <span className="crumb-icon">{info.icon}</span>
+          <span className="crumb">{GROUPS.find((g) => g.pages.includes(page))?.label}</span>
+          <span className="slash">/</span>
+          <h1 className="title">{info.title}</h1>
+        </div>
+        <button type="button" className="icon-btn" aria-label="Close settings" title="Close (Esc)" onClick={() => api.close()}>
           <CloseIcon />
         </button>
-      </header>
-      <div className="modal-body">
+      </div>
       <nav className="side set-nav" aria-label="Settings">
         <div className="side-scroll">
           {GROUPS.map((g) => (
@@ -640,20 +648,16 @@ export function SettingsPage() {
         </div>
         {state ? <VersionCard version={state.version} /> : null}
       </nav>
-      <main className="set-view">
+      <main className="view set-view">
         <div className="set-scroll" ref={scroller}>
           <div className={`set-content${page === 'overview' ? '' : ' narrow'}`}>
-            <header className="page-head">
-              <h1>{info.title}</h1>
-              <p>{info.text}</p>
-            </header>
+            <p className="page-intro">{info.text}</p>
             {error ? <p className="set-note error">{error}</p> : null}
             {!state && !error ? <p className="muted">Loading…</p> : null}
             {body}
           </div>
         </div>
       </main>
-      </div>
     </div>
   );
 }

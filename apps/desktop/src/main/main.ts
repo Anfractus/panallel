@@ -213,8 +213,8 @@ function frame(): BrowserWindowConstructorOptions {
   return { ...icon, backgroundColor: colors.color, titleBarStyle: 'hidden', titleBarOverlay: buttons(windowTheme) };
 }
 
-/** The settings' own background in each theme, as styles.css has it. */
-const SETTINGS_COLORS: Record<WindowTheme, string> = { light: '#ffffff', dark: '#1f1f1f' };
+/** The settings' background in each theme: the canvas, as styles.css has it. */
+const SETTINGS_COLORS: Record<WindowTheme, string> = { light: '#fafafa', dark: '#1f1f1f' };
 
 /** Draws a window's buttons and background in the page's theme. */
 function paintFrame(w: BrowserWindow | null, theme: WindowTheme): void {
@@ -391,7 +391,8 @@ function devTools(contents: WebContents): void {
 
 /** How large the settings are at most, and the room kept around them. */
 const SETTINGS_SIZE = { width: 1024, height: 820, side: 48, bottom: 44 };
-const SETTINGS_RADIUS = 14;
+/** The panel's corners (14) plus the 8 px around it, as styles.css has them. */
+const SETTINGS_RADIUS = 22;
 
 /** Where the settings sit: below the top row, in the middle of the window. */
 function settingsBounds(): Rectangle {

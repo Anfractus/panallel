@@ -48,14 +48,7 @@
   --add-bg: #e9f8ef;
   --del-bg: #fdeeee;
   --term-bg: #ffffff;
-  /* Settings, over the window: their page, their sidebar, their lines and the dimmed window behind. */
-  --modal: #ffffff;
-  --modal-side: #fafafa;
-  --modal-edge: #d9d9d9;
-  --modal-rule: #e5e5e5;
-  --modal-split: #e5e5e5;
-  --modal-active: #e1e1e1;
-  --modal-field: #ffffff;
+  /* The window behind the settings, dimmed. */
   --scrim: rgba(0, 0, 0, 0.35);
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.05);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.07), 0 1px 2px rgba(0, 0, 0, 0.04);
@@ -116,13 +109,6 @@
   --add-bg: rgba(60, 207, 122, 0.1);
   --del-bg: rgba(241, 106, 110, 0.1);
   --term-bg: #191919;
-  --modal: #1f1f1f;
-  --modal-side: #191919;
-  --modal-edge: #2a2a2a;
-  --modal-rule: #3a3a3a;
-  --modal-split: #303030;
-  --modal-active: #3b3b3b;
-  --modal-field: #2a2a2a;
   --scrim: rgba(0, 0, 0, 0.5);
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
@@ -2155,9 +2141,10 @@ kbd {
 }
 
 /* ---------- Settings ----------
-   Drawn over the main window, below its top row: a head with the close
-   button, the pages on the left, the page on the right. The window behind
-   is dimmed by its own page (.scrim). */
+   Drawn over the main window, below its top row, as the main window is:
+   a top row with where you are and the close button, the pages in a sidebar
+   on the canvas, the page on a panel beside it. The window behind is dimmed
+   by its own page (.scrim). */
 
 .scrim {
   position: fixed;
@@ -2194,73 +2181,31 @@ kbd {
 }
 
 .modal {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  grid-template-rows: var(--titlebar) minmax(0, 1fr);
   height: 100%;
-  border: 1px solid var(--modal-edge);
-  border-radius: var(--r-panel);
-  background: var(--modal);
+  border: 1px solid var(--line);
+  /* Around the panel, 8 px away from it: its corners plus that. */
+  border-radius: calc(var(--r-panel) + var(--gap));
+  background: var(--canvas);
   overflow: hidden;
 }
 
-.modal-head {
+.set-brand {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex: none;
-  height: 44px;
-  padding: 0 8px 0 16px;
-  border-bottom: 1px solid var(--modal-rule);
-}
-
-.modal-head h2 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.modal-close {
-  color: var(--text);
-}
-
-.modal-body {
-  display: flex;
-  flex: 1;
-  min-height: 0;
+  gap: 9px;
+  min-width: 0;
+  padding: 0 10px 0 18px;
 }
 
 .set-nav {
-  flex: none;
-  width: 220px;
-  padding: 12px 12px 12px;
-  border-right: 1px solid var(--modal-split);
-  background: var(--modal-side);
+  padding-top: 2px;
 }
 
 .set-nav .side-scroll {
   padding-bottom: 8px;
-}
-
-.set-nav .item.active {
-  border-color: transparent;
-  background: var(--modal-active);
-  box-shadow: none;
-}
-
-.modal .field {
-  background: var(--modal-field);
-}
-
-.modal .ov-card,
-.modal .account,
-.modal .pref {
-  border-color: var(--modal-edge);
-  background: var(--modal);
-}
-
-.set-nav .group:first-child .group-head {
-  margin-top: 0;
 }
 
 .item-ext {
@@ -2331,10 +2276,6 @@ kbd {
 }
 
 .set-view {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
   user-select: text;
 }
 
@@ -2347,7 +2288,7 @@ kbd {
 .set-content {
   max-width: 1120px;
   margin: 0 auto;
-  padding: 22px 28px 32px;
+  padding: 18px 22px 28px;
   container-type: inline-size;
 }
 
@@ -2355,19 +2296,8 @@ kbd {
   max-width: 760px;
 }
 
-.page-head {
-  margin-bottom: 20px;
-}
-
-.page-head h1 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-}
-
-.page-head p {
-  margin: 4px 0 0;
+.page-intro {
+  margin: 0 0 16px;
   font-size: 13px;
   color: var(--muted);
 }
