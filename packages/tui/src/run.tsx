@@ -2,7 +2,7 @@ import React from 'react';
 import { render } from 'ink';
 import type { ServiceState } from '@diptych/protocol';
 import { App } from './app.js';
-import type { ServiceLink } from './service.js';
+import type { ServiceLink } from '@diptych/client/service.js';
 import { MOUSE_OFF } from './terminal/mouse.js';
 
 const ALT_ON = '\x1b[?1049h\x1b[H';

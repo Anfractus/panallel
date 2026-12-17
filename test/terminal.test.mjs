@@ -17,11 +17,11 @@ import {
   findCore,
   parseFrames,
   resizePayload,
-} from '../packages/tui/dist/terminal/core.js';
+} from '../packages/client/dist/terminal/core.js';
 import { TermScreen, translateInput } from '../packages/tui/dist/terminal/screen.js';
 import { MOUSE_OFF, encodeMouse, isMouseInput, mouseOn, splitMouse } from '../packages/tui/dist/terminal/mouse.js';
-import { activityOf, cleanText, commandText, describeActivity, needsAttention } from '../packages/tui/dist/terminal/activity.js';
-import { CoreLink, listMachines, termKey } from '../packages/tui/dist/terminal/link.js';
+import { activityOf, cleanText, commandText, describeActivity, needsAttention } from '../packages/client/dist/terminal/activity.js';
+import { CoreLink, listMachines, termKey } from '../packages/client/dist/terminal/link.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MOCK = { file: process.execPath, args: [path.join(here, 'mock-core.mjs')] };

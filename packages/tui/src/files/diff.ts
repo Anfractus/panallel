@@ -2,7 +2,7 @@
 // side. The text comes from the file, so it is always made safe first.
 import chalk from 'chalk';
 import stringWidth from 'string-width';
-import type { DiffLine, Gap, SplitRow, UnifiedRow } from './git.js';
+import type { DiffLine, Gap, SplitRow, UnifiedRow } from '@diptych/client/files/git.js';
 import { cut, safeLine, safeText } from './text.js';
 
 /** `text` cut to `width` with a gray mark, or padded out to it. */

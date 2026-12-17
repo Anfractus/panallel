@@ -6,6 +6,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@diptych/client": "0.1.0",
     "@diptych/host": "0.1.0",
     "@diptych/protocol": "0.1.0",
     "@xterm/addon-unicode11": "^0.9.0",

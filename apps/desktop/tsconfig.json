@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "dist" },
+  "include": ["src/main", "src/preload", "src/shared"],
+  "references": [{ "path": "../../packages/protocol" }, { "path": "../../packages/client" }]
+}

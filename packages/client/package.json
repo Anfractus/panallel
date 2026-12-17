@@ -1,0 +1,18 @@
+{
+  "name": "@diptych/client",
+  "version": "0.1.0",
+  "description": "How the Diptych apps talk to the chat service and to diptych-core",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*.js": {
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "dependencies": {
+    "@diptych/host": "0.1.0",
+    "@diptych/protocol": "0.1.0"
+  }
+}

@@ -1,10 +1,10 @@
 // The file view's state for the app: a folder tree, or the changes in a git
 // repository, one at a time.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CoreLink } from '../terminal/link.js';
-import { coreMissingMessage } from '../terminal/core.js';
-import { FileBrowser, describeError } from './browser.js';
-import { ChangesView } from './changes.js';
+import type { CoreLink } from '@diptych/client/terminal/link.js';
+import { coreMissingMessage } from '@diptych/client/terminal/core.js';
+import { FileBrowser, describeError } from '@diptych/client/files/browser.js';
+import { ChangesView } from '@diptych/client/files/changes.js';
 
 export interface FilesOptions {
   linkFor: (machine: string | undefined) => CoreLink | undefined;

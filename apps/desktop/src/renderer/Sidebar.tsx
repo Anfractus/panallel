@@ -1,0 +1,126 @@
+// Terminals on every machine, then chats.
+import { useState } from 'react';
+import { ACTIVITY_MARK, WAITING_MARK, activityOf, cleanText } from '@diptych/client/terminal/activity.js';
+import type { Term, TermRef } from '@diptych/client/terminal/link.js';
+import { terminalName } from '@diptych/client/terminal/names.js';
+import type { ChatSummary } from '@diptych/protocol/types.js';
+import type { TermGroup } from '../shared/api.js';
+
+interface Props {
+  groups: TermGroup[];
+  /** Why there are no terminals, when diptych-core is not installed. */
+  coreMissing: string | null;
+  chats: ChatSummary[];
+  busyChats: Set<string>;
+  shownTerm: TermRef | null;
+  currentChatId: string | null;
+  onNewChat: () => void;
+  onOpenChat: (id: string) => void;
+  onDeleteChat: (id: string) => void;
+  onNewTerm: (machine: string | undefined) => void;
+  onOpenTerm: (ref: TermRef) => void;
+}
+
+function TermMark({ t }: { t: Term }) {
+  if (t.waiting) return <span className="mark waiting">{WAITING_MARK}</span>;
+  const a = activityOf(t);
+  if (a && a.state !== 'idle') return <span className={`mark state-${a.state}`}>{ACTIVITY_MARK[a.state]}</span>;
+  return <span className={`mark${t.status === 'exited' ? ' ended' : ''}`}>{t.status === 'exited' ? '·' : '›'}</span>;
+}
+
+function groupTitle(g: TermGroup, many: boolean): { label: string; note?: string; bad?: boolean } {
+  if (!g.machine) return { label: many ? 'This computer' : 'Terminals' };
+  if (g.state === 'connecting') return { label: g.machine, note: 'connecting…' };
+  if (g.state === 'unreachable') return { label: g.machine, note: 'not reachable', bad: true };
+  return { label: g.machine };
+}
+
+export function Sidebar(p: Props) {
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const many = p.groups.some((g) => g.machine);
+  return (
+    <aside className="side">
+      <div className="brand">
+        <span className="brand-mark">◧</span> Diptych
+      </div>
+      <button type="button" className="new-chat" onClick={p.onNewChat} title="New chat (Ctrl+N)">
+        <span>New chat</span>
+        <kbd>{navigator.platform.startsWith('Mac') ? '⌘N' : 'Ctrl+N'}</kbd>
+      </button>
+      <div className="side-scroll">
+        {p.coreMissing ? (
+          <section className="group">
+            <h2 className="group-head">Terminals</h2>
+            <p className="side-note" title={p.coreMissing}>
+              Terminals need diptych-core. {p.coreMissing}
+            </p>
+          </section>
+        ) : (
+          p.groups.map((g) => {
+            const head = groupTitle(g, many);
+            return (
+              <section className="group" key={g.machine ?? ''}>
+                <h2 className="group-head">
+                  <span>{head.label}</span>
+                  {head.note ? (
+                    <span className={`group-note${head.bad ? ' bad' : ''}`} title={g.error ? cleanText(g.error) : undefined}>
+                      {head.note}
+                    </span>
+                  ) : null}
+                  <button type="button" className="icon" onClick={() => p.onNewTerm(g.machine)} title={g.machine ? `New terminal on ${g.machine}` : 'New terminal'} aria-label="New terminal">
+                    +
+                  </button>
+                </h2>
+                <ul>
+                  {g.terminals.map((t) => {
+                    const active = p.shownTerm?.id === t.id && p.shownTerm.machine === g.machine;
+                    return (
+                      <li key={t.id}>
+                        <button type="button" className={`item${active ? ' active' : ''}`} onClick={() => p.onOpenTerm(g.machine ? { machine: g.machine, id: t.id } : { id: t.id })}>
+                          <TermMark t={t} />
+                          <span className="item-text">{cleanText(terminalName(t))}</span>
+                          {t.status === 'exited' && !t.waiting ? <span className="item-note">ended</span> : null}
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {g.terminals.length === 0 && g.state !== 'connecting' && g.state !== 'unreachable' ? <li className="side-note">No terminals yet.</li> : null}
+                </ul>
+              </section>
+            );
+          })
+        )}
+        <section className="group">
+          <h2 className="group-head">
+            <span>Chats</span>
+          </h2>
+          <ul>
+            {p.chats.map((c) => (
+              <li key={c.id} onMouseLeave={() => deleting === c.id && setDeleting(null)}>
+                <button type="button" className={`item${p.currentChatId === c.id ? ' active' : ''}`} onClick={() => p.onOpenChat(c.id)}>
+                  {p.busyChats.has(c.id) ? <span className="mark busy">●</span> : null}
+                  <span className="item-text">{c.title}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`item-delete${deleting === c.id ? ' sure' : ''}`}
+                  onClick={() => {
+                    if (deleting === c.id) {
+                      setDeleting(null);
+                      p.onDeleteChat(c.id);
+                    } else setDeleting(c.id);
+                  }}
+                  title="Delete chat"
+                  aria-label="Delete chat"
+                >
+                  {deleting === c.id ? 'Delete?' : '×'}
+                </button>
+              </li>
+            ))}
+            {p.chats.length === 0 ? <li className="side-note">Your chats will be here.</li> : null}
+          </ul>
+        </section>
+      </div>
+    </aside>
+  );
+}

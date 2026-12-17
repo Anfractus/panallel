@@ -1,14 +1,14 @@
-import path from 'node:path';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStdin, useStdout } from 'ink';
-import { activityOf, needsAttention } from './activity.js';
-import { Attachment, CoreError, CoreErrorCode, coreMissingMessage, findCore, type ProgramStatus, type TerminalInfo } from './core.js';
-import { CoreLink, listMachines, type LinkState, type Term, type TermRef } from './link.js';
+import { activityOf, needsAttention } from '@diptych/client/terminal/activity.js';
+import { Attachment, CoreError, CoreErrorCode, coreMissingMessage, findCore, type ProgramStatus, type TerminalInfo } from '@diptych/client/terminal/core.js';
+import { CoreLink, listMachines, type LinkState, type Term, type TermRef } from '@diptych/client/terminal/link.js';
 import { MOUSE_OFF, encodeMouse, mouseOn, splitMouse, type MouseEvent } from './mouse.js';
 import { LEAVE_KEY, TermScreen, translateInput } from './screen.js';
 
-export type { ProgramStatus, ResumeInfo, TerminalInfo } from './core.js';
-export { termKey, type Term, type TermRef } from './link.js';
+export type { ProgramStatus, ResumeInfo, TerminalInfo } from '@diptych/client/terminal/core.js';
+export { termKey, type Term, type TermRef } from '@diptych/client/terminal/link.js';
+export { terminalName } from '@diptych/client/terminal/names.js';
 export type { MouseEvent } from './mouse.js';
 
 /** The terminal on screen. */
@@ -63,15 +63,6 @@ const HISTORY_KEYS: Record<string, 'up' | 'down' | 'pgup' | 'pgdn' | 'top' | 'li
   q: 'live',
 };
 const KEY_TOKENS = /\x1b\[[0-9;]*[A-Za-z~]|\x1bO[A-Za-z]|\x1b|[\s\S]/g;
-
-/** A short name for a terminal: its name, else its title, else its program. */
-export function terminalName(t: TerminalInfo): string {
-  const base = (s: string) => path.basename(s.replace(/\\/g, '/')).replace(/\.exe$/i, '');
-  if (t.name) return t.name;
-  if (t.title) return path.isAbsolute(t.title) || path.win32.isAbsolute(t.title) ? base(t.title) : t.title;
-  if (t.argv[0]) return base(t.argv[0]);
-  return `Terminal ${t.id}`;
-}
 
 export interface TerminalsOptions {
   /** Size of the area the terminal is drawn in. */

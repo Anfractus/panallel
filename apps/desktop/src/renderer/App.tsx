@@ -1,0 +1,294 @@
+// The window: what is on screen, kept in step with the chat service and
+// diptych-core through the main process.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { TermRef } from '@diptych/client/terminal/link.js';
+import type { Chat, ChatSummary, ProviderStatus, Settings } from '@diptych/protocol/types.js';
+import type { TermGroup, Tone } from '../shared/api.js';
+import { api } from './api.js';
+import { ChatView } from './ChatView.js';
+import { applyDelta, draftChat, withChat } from './chats.js';
+import { Sidebar } from './Sidebar.js';
+import { TerminalView } from './TerminalView.js';
+
+type View = { kind: 'chat' } | { kind: 'terminal'; ref: TermRef };
+type Boot = { kind: 'starting' } | { kind: 'ready' } | { kind: 'failed'; message: string };
+interface Notice {
+  id: number;
+  text: string;
+  tone: Tone;
+}
+interface Stream {
+  chatId: string;
+  index: number;
+  seq: number;
+}
+
+/** The terminal's size before it is drawn, for starting a program. */
+const START_SIZE = { cols: 120, rows: 32 };
+
+export function App() {
+  const [boot, setBoot] = useState<Boot>({ kind: 'starting' });
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [providers, setProviders] = useState<ProviderStatus[]>([]);
+  const [chats, setChats] = useState<ChatSummary[]>([]);
+  const [busyChats, setBusyChats] = useState<Set<string>>(new Set());
+  const [current, setCurrent] = useState<Chat>(draftChat);
+  const [streamingIndex, setStreamingIndex] = useState<number | undefined>(undefined);
+  const [connected, setConnected] = useState(true);
+  const [groups, setGroups] = useState<TermGroup[]>([]);
+  const [coreMissing, setCoreMissing] = useState<string | null>(null);
+  const [view, setView] = useState<View>({ kind: 'chat' });
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const currentIdRef = useRef(current.id);
+  const streamRef = useRef<Stream | null>(null);
+  const noticeId = useRef(0);
+
+  const notify = useCallback((text: string, tone: Tone = 'info') => {
+    const id = ++noticeId.current;
+    setNotices((list) => [...list.slice(-3), { id, text, tone }]);
+    setTimeout(() => setNotices((list) => list.filter((n) => n.id !== id)), tone === 'error' ? 10000 : 6000);
+  }, []);
+
+  /** Puts a chat on screen, with the position of its reply if one is being written. */
+  const showChat = useCallback((chat: Chat, streaming?: { index: number; seq: number }) => {
+    currentIdRef.current = chat.id;
+    streamRef.current = streaming ? { chatId: chat.id, index: streaming.index, seq: streaming.seq } : null;
+    setStreamingIndex(streaming?.index);
+    setCurrent(chat);
+    setView({ kind: 'chat' });
+  }, []);
+
+  /** Loads the chat again from the service, for when an update was missed. */
+  const resync = useCallback(
+    (id: string) => {
+      api.chat.call('chat.get', { id }).then(
+        (snap) => {
+          if (currentIdRef.current === id) showChat(snap.chat, snap.streaming);
+        },
+        () => undefined,
+      );
+    },
+    [showChat],
+  );
+
+  const load = useCallback(async () => {
+    setBoot({ kind: 'starting' });
+    try {
+      const st = await api.chat.call('state.get', {});
+      setSettings(st.settings);
+      setProviders(st.providers);
+      setChats(st.chats);
+      setBusyChats(new Set(st.streaming));
+      setBoot({ kind: 'ready' });
+      if (st.warnings.length) notify(st.warnings.join(' '), 'error');
+    } catch (err) {
+      setBoot({ kind: 'failed', message: (err as Error).message });
+    }
+  }, [notify]);
+
+  // ---------- Chat service ----------
+  useEffect(() => {
+    void load();
+    const offs = [
+      api.chat.onEvent((e) => {
+        if (e.event === 'chat.updated') {
+          const { chat, streaming } = e.params;
+          setChats((list) => withChat(list, chat));
+          setBusyChats((set) => {
+            if (Boolean(streaming) === set.has(chat.id)) return set;
+            const next = new Set(set);
+            if (streaming) next.add(chat.id);
+            else next.delete(chat.id);
+            return next;
+          });
+          if (chat.id !== currentIdRef.current) return;
+          streamRef.current = streaming ? { chatId: chat.id, index: streaming.index, seq: streaming.seq } : null;
+          setStreamingIndex(streaming?.index);
+          setCurrent(chat);
+        } else if (e.event === 'chat.delta') {
+          const d = e.params;
+          const s = streamRef.current;
+          if (!s || s.chatId !== d.chatId || d.seq <= s.seq) return;
+          if (d.seq !== s.seq + 1) return resync(d.chatId);
+          s.seq = d.seq;
+          setCurrent((c) => (c.id === d.chatId ? applyDelta(c, d) : c));
+        } else if (e.event === 'chat.deleted') {
+          const { id } = e.params;
+          setChats((list) => list.filter((c) => c.id !== id));
+          if (id === currentIdRef.current) {
+            const fresh = draftChat();
+            currentIdRef.current = fresh.id;
+            streamRef.current = null;
+            setStreamingIndex(undefined);
+            setCurrent(fresh);
+          }
+        } else if (e.event === 'settings.updated') setSettings(e.params.settings);
+        else if (e.event === 'providers.updated') setProviders(e.params.providers);
+        else if (e.event === 'warning') notify(e.params.message, 'error');
+      }),
+      api.chat.onStatus((status) => {
+        if (status === 'lost') {
+          setConnected(false);
+          notify('Lost the connection to the Diptych service. Reconnecting…', 'error');
+          return;
+        }
+        setConnected(true);
+        api.chat.call('state.get', {}).then((st) => {
+          setSettings(st.settings);
+          setProviders(st.providers);
+          setChats(st.chats);
+          setBusyChats(new Set(st.streaming));
+          notify(st.warnings.length ? st.warnings.join(' ') : 'Reconnected to the Diptych service.', st.warnings.length ? 'error' : 'ok');
+          const id = currentIdRef.current;
+          if (st.chats.some((c) => c.id === id)) resync(id);
+          else {
+            streamRef.current = null;
+            setStreamingIndex(undefined);
+          }
+        }, () => undefined);
+      }),
+      api.onNotice((n) => notify(n.text, n.tone)),
+    ];
+    return () => offs.forEach((off) => off());
+  }, [load, notify, resync]);
+
+  // ---------- Terminals ----------
+  useEffect(() => {
+    const offs = [api.terminals.onList(setGroups), api.terminals.onShow((ref) => setView({ kind: 'terminal', ref }))];
+    void api.terminals.missing().then((why) => {
+      setCoreMissing(why);
+      if (why) return;
+      // The window may have been opened again: start from what is known, then look again.
+      void api.terminals.list().then(setGroups, () => undefined);
+      api.terminals.refresh();
+    });
+    const onFocus = () => api.terminals.refresh();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      offs.forEach((off) => off());
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
+
+  const newChat = useCallback(() => {
+    const fresh = draftChat();
+    showChat(fresh);
+  }, [showChat]);
+
+  const openChat = useCallback(
+    (id: string) => {
+      if (id === currentIdRef.current) {
+        setView({ kind: 'chat' });
+        return;
+      }
+      api.chat.call('chat.get', { id }).then(
+        (snap) => showChat(snap.chat, snap.streaming),
+        (err: Error) => notify(err.message, 'error'),
+      );
+    },
+    [notify, showChat],
+  );
+
+  const deleteChat = useCallback(
+    (id: string) => {
+      api.chat.call('chat.delete', { id }).catch((err: Error) => notify(err.message, 'error'));
+    },
+    [notify],
+  );
+
+  const send = useCallback(
+    async (text: string): Promise<boolean> => {
+      try {
+        await api.chat.call('chat.send', { chatId: current.id, text });
+        return true;
+      } catch (err) {
+        notify((err as Error).message, 'error');
+        return false;
+      }
+    },
+    [current.id, notify],
+  );
+
+  const stop = useCallback(() => {
+    api.chat.call('chat.stop', { chatId: current.id }).catch(() => undefined);
+  }, [current.id]);
+
+  const newTerm = useCallback(
+    async (machine: string | undefined) => {
+      try {
+        const ref = await api.terminals.create(machine, START_SIZE.cols, START_SIZE.rows);
+        setView({ kind: 'terminal', ref });
+      } catch (err) {
+        notify((err as Error).message, 'error');
+      }
+    },
+    [notify],
+  );
+
+  // Ctrl+N (⌘N on macOS) starts a chat. A terminal with the keys keeps them.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = api.platform === 'darwin' ? e.metaKey : e.ctrlKey;
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        newChat();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [newChat]);
+
+  const shownTerm = view.kind === 'terminal' ? view.ref : null;
+  const shownInfo = shownTerm ? groups.find((g) => g.machine === shownTerm.machine)?.terminals.find((t) => t.id === shownTerm.id) : undefined;
+
+  if (boot.kind !== 'ready' || !settings) {
+    return (
+      <div className="boot">
+        <div className="boot-card">
+          <div className="brand-mark big">◧</div>
+          {boot.kind === 'failed' ? (
+            <>
+              <h1>Diptych could not start</h1>
+              <p>{boot.message}</p>
+              <button type="button" className="primary" onClick={() => void load()}>
+                Try again
+              </button>
+            </>
+          ) : (
+            <p className="muted">Starting the Diptych service…</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app">
+      <Sidebar
+        groups={groups}
+        coreMissing={coreMissing}
+        chats={chats}
+        busyChats={busyChats}
+        shownTerm={shownTerm}
+        currentChatId={view.kind === 'chat' ? current.id : null}
+        onNewChat={newChat}
+        onOpenChat={openChat}
+        onDeleteChat={deleteChat}
+        onNewTerm={(m) => void newTerm(m)}
+        onOpenTerm={(ref) => setView({ kind: 'terminal', ref })}
+      />
+      {shownTerm ? (
+        <TerminalView termRef={shownTerm} info={shownInfo} onNotice={notify} onClosed={() => setView({ kind: 'chat' })} />
+      ) : (
+        <ChatView chat={current} streamingIndex={streamingIndex} settings={settings} providers={providers} connected={connected} onSend={send} onStop={stop} onNotice={notify} />
+      )}
+      <div className="notices" aria-live="polite">
+        {notices.map((n) => (
+          <div key={n.id} className={`notice ${n.tone}`}>
+            {n.text}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

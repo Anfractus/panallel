@@ -8,10 +8,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import stringWidth from 'string-width';
-import { CoreChannel, findCore } from '../packages/tui/dist/terminal/core.js';
-import { buildRows, joinPath, parentPath, relativePath, sepOf, sortEntries } from '../packages/tui/dist/files/tree.js';
-import { cut, cutStart, formatSize, numberedLines, safeLine, safeText, splitLines } from '../packages/tui/dist/files/text.js';
-import { FileBrowser, describeError } from '../packages/tui/dist/files/browser.js';
+import { CoreChannel, findCore } from '../packages/client/dist/terminal/core.js';
+import { buildRows, joinPath, parentPath, relativePath, sepOf, sortEntries } from '../packages/client/dist/files/tree.js';
+import { cut, cutStart, formatSize, numberedLines, safeLine } from '../packages/tui/dist/files/text.js';
+import { safeText, splitLines } from '../packages/client/dist/files/text.js';
+import { FileBrowser, describeError } from '../packages/client/dist/files/browser.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MOCK = { file: process.execPath, args: [path.join(here, 'mock-core.mjs')] };

@@ -1,25 +1,12 @@
-// File names and contents made safe to show. They come from disk, possibly
-// from another machine, so nothing in them may reach the terminal as a
-// command: control characters are shown as symbols, never obeyed.
+// Text from files, fitted to a terminal: tabs spread out, long text cut. What
+// makes it safe to show at all is in @diptych/client.
 import chalk from 'chalk';
 import stringWidth from 'string-width';
+import { safeText, splitLines } from '@diptych/client/files/text.js';
 
-// Characters that are invisible or turn text around, which could make text
-// look like something it is not.
-const HIDDEN = /[؜​-‏‪-‮⁠-⁩﻿]/g;
+export { safeText, splitLines };
+
 const TAB_WIDTH = 4;
-
-function controlSymbol(c: string): string {
-  const n = c.charCodeAt(0);
-  if (n < 0x20) return String.fromCharCode(0x2400 + n); // ␀ … ␟
-  if (n === 0x7f) return '␡'; // ␡
-  return '�';
-}
-
-/** A name or other short text, safe to show on one line. */
-export function safeText(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, controlSymbol).replace(HIDDEN, '�');
-}
 
 /** One line of a file, tabs spread out, safe to show. */
 export function safeLine(line: string): string {
@@ -27,7 +14,7 @@ export function safeLine(line: string): string {
   let col = 0;
   const parts = line.split('\t');
   parts.forEach((part, i) => {
-    const shown = part.replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g, controlSymbol).replace(HIDDEN, '�');
+    const shown = safeText(part);
     out += shown;
     col += stringWidth(shown);
     if (i < parts.length - 1) {
@@ -37,14 +24,6 @@ export function safeLine(line: string): string {
     }
   });
   return out;
-}
-
-/** A file's text as lines: without a byte order mark, line ends of either kind. */
-export function splitLines(content: string): string[] {
-  const text = content.startsWith('﻿') ? content.slice(1) : content;
-  const lines = text.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
-  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
-  return lines;
 }
 
 /** Text cut to `width` columns, with `mark` at the end when something was cut. */

@@ -1,0 +1,33 @@
+{
+  "name": "@diptych/desktop",
+  "productName": "Diptych",
+  "version": "0.1.0",
+  "description": "Chats, terminals and the code they change, in one window",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "build": "vite build",
+    "start": "electron .",
+    "dev": "node scripts/dev.mjs"
+  },
+  "dependencies": {
+    "@diptych/client": "0.1.0",
+    "@diptych/protocol": "0.1.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-unicode11": "^0.9.0",
+    "@xterm/addon-webgl": "^0.19.0",
+    "@xterm/xterm": "^6.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.8.1",
+    "vite": "^8.4.4"
+  }
+}

@@ -9,11 +9,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import stringWidth from 'string-width';
-import { CoreChannel, findCore } from '../packages/tui/dist/terminal/core.js';
-import { addedFile, lineDigits, parseDiff, parseNumstat, parseStatus, splitRows, unifiedRows, withCounts } from '../packages/tui/dist/files/git.js';
+import { CoreChannel, findCore } from '../packages/client/dist/terminal/core.js';
+import { addedFile, lineDigits, parseDiff, parseNumstat, parseStatus, splitRows, unifiedRows, withCounts } from '../packages/client/dist/files/git.js';
 import { sideBySideLines, unifiedLines } from '../packages/tui/dist/files/diff.js';
-import { ChangesView } from '../packages/tui/dist/files/changes.js';
-import { describeError } from '../packages/tui/dist/files/browser.js';
+import { ChangesView } from '../packages/client/dist/files/changes.js';
+import { describeError } from '../packages/client/dist/files/browser.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MOCK = { file: process.execPath, args: [path.join(here, 'mock-core.mjs')] };

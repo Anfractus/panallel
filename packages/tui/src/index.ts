@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import type { ServiceState } from '@diptych/protocol';
-import { ServiceLink, VERSION, openService, serviceCommand } from './service.js';
+import { ServiceLink, openService } from '@diptych/client/service.js';
+import { APP, VERSION, serviceCommand } from './service.js';
 
 const USAGE = `Usage:
   diptych                    open the app
@@ -40,7 +41,7 @@ ui.catch(() => undefined);
 let link: ServiceLink;
 let initial: ServiceState;
 try {
-  link = new ServiceLink(await openService());
+  link = new ServiceLink(await openService(APP), APP);
   initial = await link.call('state.get', {});
 } catch (err) {
   console.error(`Could not connect to the Diptych service: ${(err as Error).message}`);

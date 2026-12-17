@@ -22,17 +22,17 @@ import {
   type StreamPos,
 } from '@diptych/protocol';
 import { COMMAND_HELP, parseCommand, type Command } from './commands.js';
-import { newChatId, type ServiceLink } from './service.js';
+import { newChatId, type ServiceLink } from '@diptych/client/service.js';
 import { buildChatLines } from './render/chatLines.js';
 import { wrapLines } from './render/markdown.js';
 import { TextInput, visibleInputLines } from './ui/TextInput.js';
 import { termKey, terminalName, useTerminals, type MouseEvent, type Term, type TerminalInfo } from './terminal/useTerminals.js';
 import { isMouseInput } from './terminal/mouse.js';
-import { ACTIVITY_MARK, WAITING_MARK, activityOf, cleanText, commandText, describeActivity } from './terminal/activity.js';
+import { ACTIVITY_MARK, WAITING_MARK, activityOf, cleanText, commandText, describeActivity } from '@diptych/client/terminal/activity.js';
 import { useFiles } from './files/useFiles.js';
 import { cut, cutStart, formatSize, numberedLines, safeText } from './files/text.js';
-import { parentPath, relativePath } from './files/tree.js';
-import { CHANGE_MARK, lineDigits, splitRows, unifiedRows, type Change } from './files/git.js';
+import { parentPath, relativePath } from '@diptych/client/files/tree.js';
+import { CHANGE_MARK, lineDigits, splitRows, unifiedRows, type Change } from '@diptych/client/files/git.js';
 import { sideBySideLines, unifiedLines } from './files/diff.js';
 
 type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'confirm' | 'login' | 'terminal' | 'files';

@@ -196,12 +196,21 @@ The project is a set of packages:
 |---|---|
 | `packages/protocol` | The messages the service and the apps exchange, plus shared types |
 | `packages/host` | The background chat service: models, keys, sign-in and chat history |
+| `packages/client` | How the apps reach the chat service and diptych-core: terminals, files and changes |
 | `packages/tui` | The `diptych` terminal app |
+| `apps/desktop` | The desktop app, an early preview with chats and terminals in one window |
 
 The tests never call the real APIs, and talk to a stand-in for diptych-core. To also test against the real one, point `DIPTYCH_CORE` at it:
 
 ```bash
 DIPTYCH_CORE=/path/to/diptych-core npm test
+```
+
+To try the desktop app (it needs Node 22.12 or newer; the first run downloads Electron):
+
+```bash
+npm run desktop       # builds and opens it
+npm run desktop:dev   # changes to the window show up as you save
 ```
 
 On macOS and Linux you can also drive the full interface in a virtual terminal and save screenshots of every step:
