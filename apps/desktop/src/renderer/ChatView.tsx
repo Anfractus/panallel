@@ -1,12 +1,13 @@
 // A chat: its messages, the reply being written, and the box to write in.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { formatCost } from '@diptych/protocol/format.js';
-import { PROVIDERS, PROVIDER_ORDER } from '@diptych/protocol/providers.js';
-import type { Chat, ChatMessage, ModelInfo, ProviderId, ProviderStatus, Settings } from '@diptych/protocol/types.js';
+import { PROVIDERS } from '@diptych/protocol/providers.js';
+import type { Chat, ChatMessage, ProviderStatus, Settings } from '@diptych/protocol/types.js';
 import { api } from './api.js';
 import { shortCount } from './chats.js';
-import { BulbIcon, ChatIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, Logo, SendIcon, StopIcon } from './icons.js';
+import { BulbIcon, ChatIcon, ChevronRightIcon, CloseIcon, DownIcon, GlobeIcon, Logo, MicIcon, PlusIcon, QuoteIcon, StopIcon, UpIcon } from './icons.js';
 import { Markdown } from './Markdown.js';
+import { ModelPicker } from './ModelMenu.js';
 import { Bar } from './titlebar.js';
 
 interface Props {
@@ -21,6 +22,27 @@ interface Props {
   onNotice: (text: string, tone: 'info' | 'ok' | 'error') => void;
 }
 
+/** The longest piece of a reply that can be quoted. */
+const QUOTE_MAX = 4000;
+
+/** A quoted piece of a reply, ahead of the question about it, as markdown. */
+export function withQuote(quote: string, text: string): string {
+  const lines = quote.split(/\r?\n/).map((line) => (line.trim() ? `> ${line}` : '>'));
+  return `${lines.join('\n')}\n\n${text}`;
+}
+
+/** A message that starts with a quote: the quote and the rest. */
+function splitQuote(content: string): { quote?: string; text: string } {
+  const match = /^((?:>[^\n]*(?:\n|$))+)\n*([\s\S]*)$/.exec(content);
+  if (!match) return { text: content };
+  const quote = match[1]
+    .replace(/\n$/, '')
+    .split('\n')
+    .map((line) => line.replace(/^> ?/, ''))
+    .join('\n');
+  return { quote, text: match[2] };
+}
+
 function Meta({ m, settings }: { m: ChatMessage; settings: Settings }) {
   const parts: string[] = [];
   if (m.model) parts.push(m.model);
@@ -30,201 +52,107 @@ function Meta({ m, settings }: { m: ChatMessage; settings: Settings }) {
   return parts.length ? <div className="meta">{parts.join(' · ')}</div> : null;
 }
 
+/** What the model is doing, with a turning ring and a shine running over the words. */
+function Working({ text }: { text: string }) {
+  return (
+    <span className="working" role="status">
+      <span className="spinner" aria-hidden="true" />
+      <span className="shimmer">{text}</span>
+    </span>
+  );
+}
+
 function Message({ m, live, settings }: { m: ChatMessage; live: boolean; settings: Settings }) {
   if (m.role === 'user') {
+    const { quote, text } = splitQuote(m.content);
     return (
       <div className="msg user">
-        <div className="bubble">{m.content}</div>
+        {quote ? (
+          <div className="bubble-quote">
+            <QuoteIcon size={13} />
+            <span>{quote}</span>
+          </div>
+        ) : null}
+        <div className="bubble">{text}</div>
       </div>
     );
   }
   const thinking = live && !m.content;
-  const writing = live && !m.content && !m.reasoning;
   return (
     <div className="msg assistant">
-      <div className="avatar">
-        <Logo size={16} />
-      </div>
-      <div className="reply-col">
-        {m.reasoning ? (
-          <details className="thinking" open={thinking}>
-            <summary>
-              <BulbIcon size={14} />
-              {thinking ? 'Thinking…' : 'Thought it through'}
-              <ChevronRightIcon size={13} className="chev" />
-            </summary>
-            <div className="thinking-text">{m.reasoning}</div>
-          </details>
-        ) : null}
-        {m.content || writing ? (
-          <div className="reply">
-            {m.content ? <Markdown text={m.content} /> : null}
-            {writing ? (
-              <div className="typing" aria-label="Writing">
-                <span />
-                <span />
-                <span />
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-        {m.error ? <div className="msg-error">{m.error}</div> : null}
-        {!live ? <Meta m={m} settings={settings} /> : null}
-      </div>
-    </div>
-  );
-}
-
-interface PickerGroup {
-  provider: ProviderId;
-  hint?: string;
-  /** Not set up: the settings are where that happens. */
-  setup?: boolean;
-  models: ModelInfo[];
-}
-
-/** Which model answers: every set-up provider's models, read when opened. */
-function ModelPicker({ settings, providers, onNotice }: Pick<Props, 'settings' | 'providers' | 'onNotice'>) {
-  const [open, setOpen] = useState(false);
-  const [groups, setGroups] = useState<PickerGroup[] | null>(null);
-  /** Model names by provider and id, for the button. */
-  const [labels, setLabels] = useState<Record<string, string>>({});
-  const boxRef = useRef<HTMLDivElement>(null);
-  const configured = providers.find((p) => p.id === settings.provider)?.configured ?? false;
-
-  const remember = (models: ModelInfo[]) =>
-    setLabels((old) => {
-      const next = { ...old };
-      for (const m of models) next[`${m.provider}/${m.id}`] = m.label;
-      return next;
-    });
-
-  // The current model's name, for the button.
-  useEffect(() => {
-    if (!configured || labels[`${settings.provider}/${settings.model}`]) return;
-    let live = true;
-    api.chat.call('models.list', { provider: settings.provider }).then(
-      (models) => live && remember(models),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [configured, settings.provider, settings.model]);
-
-  useEffect(() => {
-    if (!open) return;
-    let live = true;
-    setGroups(null);
-    void (async () => {
-      const out: PickerGroup[] = [];
-      for (const id of PROVIDER_ORDER) {
-        const meta = PROVIDERS[id];
-        if (!providers.find((p) => p.id === id)?.configured) {
-          out.push({ provider: id, hint: meta.keyUrl ? 'Not set up yet. Add a key in Settings.' : 'Not set up yet. Sign in from Settings.', setup: true, models: [] });
-          continue;
-        }
-        try {
-          const models = await api.chat.call('models.list', { provider: id });
-          remember(models);
-          out.push({ provider: id, hint: models.length ? undefined : 'No models found', models });
-        } catch (err) {
-          out.push({ provider: id, hint: (err as Error).message, models: [] });
-        }
-      }
-      if (live) setGroups(out);
-    })();
-    const away = (e: MouseEvent) => {
-      if (!boxRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    window.addEventListener('mousedown', away);
-    window.addEventListener('keydown', esc);
-    return () => {
-      live = false;
-      window.removeEventListener('mousedown', away);
-      window.removeEventListener('keydown', esc);
-    };
-  }, [open, providers]);
-
-  const choose = (m: ModelInfo) => {
-    setOpen(false);
-    api.chat.call('settings.set', { patch: { provider: m.provider, model: m.id } }).catch((err: Error) => onNotice(`Could not save the settings: ${err.message}`, 'error'));
-  };
-  const toggleThinking = () => {
-    api.chat.call('settings.set', { patch: { thinking: !settings.thinking } }).catch((err: Error) => onNotice(`Could not save the settings: ${err.message}`, 'error'));
-  };
-
-  const meta = PROVIDERS[settings.provider];
-  return (
-    <div className="picker" ref={boxRef}>
-      {meta.supportsThinking ? (
-        <button type="button" className={`chip${settings.thinking ? ' on' : ''}`} onClick={toggleThinking} title="Let the model think before it answers" aria-pressed={settings.thinking}>
-          <BulbIcon size={14} />
-          Thinking {settings.thinking ? 'on' : 'off'}
-        </button>
+      {m.reasoning ? (
+        <details className="thinking">
+          <summary>
+            {thinking ? <Working text="Thinking…" /> : <span>Thought</span>}
+            <ChevronRightIcon size={13} className="chev" />
+          </summary>
+          <div className="thinking-text">{m.reasoning}</div>
+        </details>
       ) : null}
-      <button type="button" className="chip model" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <span className="provider">{meta.label}</span>
-        <span className="sep">·</span>
-        <span>{labels[`${settings.provider}/${settings.model}`] ?? settings.model}</span>
-        <ChevronDownIcon size={14} className="caret" />
-      </button>
-      {open ? (
-        <div className="menu" role="listbox">
-          {!groups ? <div className="menu-note">Loading models…</div> : null}
-          {groups?.map((g) => (
-            <div key={g.provider} className="menu-group">
-              <div className="menu-head">{PROVIDERS[g.provider].label}</div>
-              {g.hint ? (
-                <div className="menu-note">
-                  {g.hint}
-                  {g.setup ? (
-                    <button
-                      type="button"
-                      className="menu-link"
-                      onClick={() => {
-                        setOpen(false);
-                        api.openSettings('accounts');
-                      }}
-                    >
-                      Open Settings
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
-              {g.models.map((m) => {
-                const current = m.provider === settings.provider && m.id === settings.model;
-                return (
-                  <button type="button" key={m.id} role="option" aria-selected={current} className={`menu-item${current ? ' current' : ''}`} onClick={() => choose(m)}>
-                    <span className="menu-label">{m.label}</span>
-                    {m.note ? <span className="menu-hint">{m.note}</span> : null}
-                    {current ? <CheckIcon size={14} className="menu-check" /> : null}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
+      {m.content ? (
+        <div className="reply" data-reply>
+          <Markdown text={m.content} />
         </div>
       ) : null}
+      {live && (m.content || !m.reasoning) ? (
+        <div className="msg-status">
+          <Working text={m.content ? 'Writing…' : 'Thinking…'} />
+        </div>
+      ) : null}
+      {m.error ? <div className="msg-error">{m.error}</div> : null}
+      {!live ? <Meta m={m} settings={settings} /> : null}
     </div>
   );
+}
+
+/** A button in the message box's row, with its name above it on hover. */
+function Tool({ label, soon, on, onClick, children, kbd }: { label: string; soon?: boolean; on?: boolean; onClick?: () => void; children: ReactNode; kbd?: string }) {
+  return (
+    <button
+      type="button"
+      className={`tool${soon ? ' soon' : ''}${on ? ' on' : ''}`}
+      aria-label={soon ? `${label}, coming soon` : label}
+      aria-disabled={soon || undefined}
+      aria-pressed={on === undefined ? undefined : on}
+      onClick={soon ? undefined : onClick}
+    >
+      {children}
+      <span className="tool-tip" role="tooltip">
+        {label}
+        {soon ? <span className="act-soon">Coming soon</span> : null}
+        {kbd ? <kbd>{kbd}</kbd> : null}
+      </span>
+    </button>
+  );
+}
+
+/** Where a selected piece of a reply is, for its Reply button. */
+interface Picked {
+  text: string;
+  x: number;
+  y: number;
 }
 
 export function ChatView({ chat, streamingIndex, settings, providers, connected, onSend, onStop, onNotice }: Props) {
   const [draft, setDraft] = useState('');
+  const [quote, setQuote] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Picked | null>(null);
+  /** Scrolled up, away from the newest message. */
+  const [away, setAway] = useState(false);
+  const view = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   // Follow the reply while the view is at the bottom; leave it alone when scrolled up.
   const pinned = useRef(true);
   const streaming = streamingIndex !== undefined;
+  const meta = PROVIDERS[settings.provider];
   const configured = providers.find((p) => p.id === settings.provider)?.configured ?? false;
 
   useEffect(() => {
     pinned.current = true;
+    setAway(false);
+    setQuote(null);
+    setPicked(null);
     input.current?.focus();
   }, [chat.id]);
 
@@ -241,15 +169,63 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   }, [draft]);
 
+  // A selection inside a reply gets a Reply button above it.
+  const pick = useCallback(() => {
+    const sel = window.getSelection();
+    const box = view.current;
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !box) return setPicked(null);
+    const range = sel.getRangeAt(0);
+    const node = range.commonAncestorContainer;
+    const reply = (node instanceof Element ? node : node.parentElement)?.closest('[data-reply]');
+    const text = sel.toString().trim();
+    if (!reply || !scroller.current?.contains(reply) || !text) return setPicked(null);
+    const rect = range.getBoundingClientRect();
+    const at = box.getBoundingClientRect();
+    setPicked({ text: text.slice(0, QUOTE_MAX), x: rect.left + rect.width / 2 - at.left, y: Math.max(rect.top - at.top, 46) });
+  }, []);
+
+  useEffect(() => {
+    const gone = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) setPicked(null);
+    };
+    document.addEventListener('selectionchange', gone);
+    return () => document.removeEventListener('selectionchange', gone);
+  }, []);
+
+  const toBottom = () => {
+    const el = scroller.current;
+    if (!el) return;
+    pinned.current = true;
+    setAway(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  };
+
+  const reply = () => {
+    if (!picked) return;
+    setQuote(picked.text);
+    setPicked(null);
+    window.getSelection()?.removeAllRanges();
+    input.current?.focus();
+  };
+
+  const toggleThinking = () => {
+    api.chat.call('settings.set', { patch: { thinking: !settings.thinking } }).catch((err: Error) => onNotice(`Could not save the settings: ${err.message}`, 'error'));
+  };
+
   const send = async () => {
     const text = draft.trim();
     if (!text || streaming) return;
     pinned.current = true;
-    if (await onSend(text)) setDraft('');
+    setAway(false);
+    if (await onSend(quote ? withQuote(quote, text) : text)) {
+      setDraft('');
+      setQuote(null);
+    }
   };
 
   return (
-    <main className="view chat">
+    <main className="view chat" ref={view}>
       <Bar>
         <div className="crumbs">
           <ChatIcon className="crumb-icon" />
@@ -257,14 +233,17 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
           <span className="slash">/</span>
           <h1 className="title">{chat.messages.length ? chat.title : 'New chat'}</h1>
         </div>
-        <ModelPicker settings={settings} providers={providers} onNotice={onNotice} />
       </Bar>
       <div
         className="messages"
         ref={scroller}
+        onMouseUp={() => requestAnimationFrame(pick)}
+        onKeyUp={(e) => e.shiftKey && pick()}
         onScroll={(e) => {
           const el = e.currentTarget;
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+          setAway(!pinned.current);
+          setPicked(null);
         }}
       >
         <div className="column">
@@ -276,8 +255,8 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
               <h2>Start a chat</h2>
               <p>
                 {configured
-                  ? `${PROVIDERS[settings.provider].label} answers with ${settings.model}. Pick another model at the top.`
-                  : `${PROVIDERS[settings.provider].label} is not set up yet. ${PROVIDERS[settings.provider].keyUrl ? 'Add its key in Settings' : 'Sign in from Settings'} to start.`}
+                  ? `Ask ${meta.name} anything, or pick another model below.`
+                  : `${meta.label} is not set up yet. ${meta.keyUrl ? 'Add its key in Settings' : 'Sign in from Settings'} to start.`}
               </p>
               {configured ? null : (
                 <button type="button" className="primary" onClick={() => api.openSettings('accounts')}>
@@ -290,14 +269,41 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
           )}
         </div>
       </div>
+      {picked ? (
+        <button
+          type="button"
+          className="reply-pick"
+          style={{ left: picked.x, top: picked.y }}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={reply}
+        >
+          <QuoteIcon size={14} />
+          Reply
+        </button>
+      ) : null}
       <footer className="composer">
         <div className="column">
+          {away ? (
+            <button type="button" className="to-bottom" onClick={toBottom} aria-label="Go to the newest message" title="Go to the newest message">
+              <DownIcon size={16} />
+            </button>
+          ) : null}
           <div className={`box${connected ? '' : ' off'}`}>
+            {quote ? (
+              <div className="quote">
+                <QuoteIcon size={14} />
+                <span className="quote-text">{quote}</span>
+                <button type="button" className="quote-x" onClick={() => setQuote(null)} aria-label="Remove the quote" title="Remove the quote">
+                  <CloseIcon size={13} />
+                </button>
+              </div>
+            ) : null}
             <textarea
               ref={input}
               rows={1}
               value={draft}
-              placeholder={connected ? `Message ${PROVIDERS[settings.provider].label}…` : 'Reconnecting to the Diptych service…'}
+              placeholder={connected ? (quote ? 'Ask about this…' : `Message ${meta.name}…`) : 'Reconnecting to the Diptych service…'}
+              aria-label="Message"
               disabled={!connected}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -310,17 +316,35 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
                 }
               }}
             />
-            {streaming ? (
-              <button type="button" className="send stop" onClick={onStop} title="Stop the reply (Esc)" aria-label="Stop">
-                <StopIcon />
-              </button>
-            ) : (
-              <button type="button" className="send" onClick={() => void send()} disabled={!draft.trim() || !connected} title="Send (Enter)" aria-label="Send">
-                <SendIcon />
-              </button>
-            )}
+            <div className="box-row">
+              <Tool label="Add files and photos" soon>
+                <PlusIcon size={17} />
+              </Tool>
+              <ModelPicker settings={settings} providers={providers} onNotice={onNotice} />
+              {meta.supportsThinking ? (
+                <Tool label={settings.thinking ? 'Thinking is on' : 'Thinking is off'} on={settings.thinking} onClick={toggleThinking}>
+                  <BulbIcon size={16} />
+                </Tool>
+              ) : null}
+              <Tool label="Search the web" soon>
+                <GlobeIcon size={16} />
+              </Tool>
+              <span className="box-gap" />
+              <Tool label="Voice" soon>
+                <MicIcon size={16} />
+              </Tool>
+              {streaming ? (
+                <button type="button" className="send stop" onClick={onStop} title="Stop the reply (Esc)" aria-label="Stop">
+                  <StopIcon size={14} />
+                </button>
+              ) : (
+                <button type="button" className="send" onClick={() => void send()} disabled={!draft.trim() || !connected} title="Send (Enter)" aria-label="Send">
+                  <UpIcon size={16} />
+                </button>
+              )}
+            </div>
           </div>
-          <div className="hint">Enter sends · Shift+Enter starts a new line{streaming ? ' · Esc stops the reply' : ''}</div>
+          <div className="hint">Models can make mistakes. Check the answers that matter.</div>
         </div>
       </footer>
     </main>

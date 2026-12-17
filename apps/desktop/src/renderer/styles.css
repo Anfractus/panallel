@@ -631,7 +631,8 @@ kbd {
 }
 
 /* Its name beside it, after a moment, or at once from the keyboard. */
-.act-tip {
+.act-tip,
+.tool-tip {
   position: absolute;
   left: calc(100% + 8px);
   top: 50%;
@@ -676,7 +677,15 @@ kbd {
   font-weight: 500;
 }
 
-.act-tip kbd {
+.tool-tip {
+  top: auto;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.act-tip kbd,
+.tool-tip kbd {
   height: 16px;
   font-size: 10px;
 }
@@ -1050,6 +1059,10 @@ kbd {
 
 /* ---------- Chat ---------- */
 
+.view.chat {
+  position: relative;
+}
+
 .chat .messages {
   flex: 1;
   overflow-y: auto;
@@ -1069,69 +1082,74 @@ kbd {
 }
 
 .msg {
-  margin-bottom: 20px;
+  margin-bottom: 22px;
   user-select: text;
 }
 
 .msg.user {
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
 }
 
+/* The user's words: a pill on the right. */
 .bubble {
   max-width: 78%;
-  padding: 8px 13px;
-  border-radius: var(--r-card);
+  padding: 8px 15px;
+  border-radius: 18px;
   background: var(--bubble-user);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 13.5px;
+  line-height: 1.5;
 }
 
-.msg.assistant {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
-}
-
-.avatar {
+/* The piece of a reply a message asks about, above the message. */
+.bubble-quote {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  background: var(--raised);
-  box-shadow: var(--shadow-xs);
+  gap: 7px;
+  max-width: 70%;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
-.reply-col {
+.bubble-quote svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.bubble-quote span {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The model's words sit on the panel itself, without a card. */
+.msg.assistant {
   min-width: 0;
-  padding-top: 1px;
 }
 
 .reply {
-  padding: 10px 14px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-card);
-  background: var(--bubble);
   font-size: 13.5px;
+  line-height: 1.6;
 }
 
 .thinking {
-  margin-bottom: 8px;
-  color: var(--muted);
+  margin-bottom: 6px;
 }
 
 .thinking summary {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   height: 26px;
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
   list-style: none;
 }
@@ -1145,6 +1163,7 @@ kbd {
 }
 
 .thinking .chev {
+  color: var(--faint);
   transition: transform 0.15s;
 }
 
@@ -1153,11 +1172,69 @@ kbd {
 }
 
 .thinking-text {
-  margin: 4px 0 4px 6px;
+  margin: 4px 0 12px 2px;
   padding-left: 12px;
   border-left: 2px solid var(--line);
+  color: var(--muted);
   font-size: 12.5px;
   white-space: pre-wrap;
+}
+
+.msg-status {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  margin-top: 4px;
+}
+
+/* What the model is doing: a turning ring and a shine running over the words. */
+.working {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.spinner {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--line-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.shimmer {
+  background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 40%, var(--text) 50%, var(--muted) 60%, var(--muted) 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 1.8s linear infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner,
+  .shimmer {
+    animation: none;
+  }
 }
 
 .msg-error {
@@ -1171,31 +1248,36 @@ kbd {
 
 .meta {
   margin-top: 6px;
-  padding-left: 2px;
   font-size: 11.5px;
   color: var(--faint);
 }
 
-.typing {
-  display: flex;
-  gap: 4px;
-  padding: 6px 0;
+/* Above a selected piece of a reply: quote it in the next message. */
+.reply-pick {
+  position: absolute;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px 0 9px;
+  transform: translate(-50%, calc(-100% - 8px));
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  animation: fade-in 0.12s ease-out;
 }
 
-.typing span {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--faint);
-  animation: pulse 1.2s ease-in-out infinite;
+.reply-pick:hover {
+  border-color: var(--line-strong);
 }
 
-.typing span:nth-child(2) {
-  animation-delay: 0.2s;
-}
-
-.typing span:nth-child(3) {
-  animation-delay: 0.4s;
+.reply-pick svg {
+  color: var(--muted);
 }
 
 .empty {
@@ -1422,22 +1504,63 @@ kbd {
 /* Composer */
 
 .composer {
+  position: relative;
   flex: none;
-  padding: 6px 0 14px;
+  padding: 4px 0 12px;
 }
 
+/* The messages fade out above the box instead of being cut off. */
+.composer::before {
+  content: '';
+  position: absolute;
+  top: -24px;
+  left: 0;
+  right: 12px;
+  height: 24px;
+  background: linear-gradient(to bottom, transparent, var(--panel));
+  pointer-events: none;
+}
+
+.composer .column {
+  position: relative;
+}
+
+/* Back to the newest message, when scrolled up. */
+.to-bottom {
+  position: absolute;
+  top: -46px;
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--raised);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-2);
+  animation: fade-in 0.15s ease-out;
+}
+
+.to-bottom:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+/* The box to write in: the words on top, a row of buttons below. Its
+   corner is the buttons' corner plus the space around them. */
 .box {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding: 5px 5px 5px 13px;
+  flex-direction: column;
+  padding: 10px 8px 8px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--r-card);
+  border-radius: calc(var(--r-ctl) + 8px);
   background: var(--raised);
   box-shadow: var(--shadow-box);
-  transition:
-    border-color 0.12s,
-    box-shadow 0.12s;
 }
 
 .box.off {
@@ -1445,14 +1568,13 @@ kbd {
 }
 
 .box textarea {
-  flex: 1;
   resize: none;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--text);
-  font: 13.5px/1.5 var(--sans);
-  padding: 5px 0;
+  font: 14px/1.5 var(--sans);
+  padding: 2px 6px 8px;
   max-height: 240px;
 }
 
@@ -1460,19 +1582,126 @@ kbd {
   color: var(--placeholder);
 }
 
+/* The quoted piece of a reply, above the words. */
+.quote {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 7px 6px 7px 10px;
+  border-radius: var(--r-ctl);
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.quote > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+.quote-text {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.quote-x {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-tiny);
+  background: transparent;
+  color: var(--muted);
+}
+
+.quote-x:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.box-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.box-gap {
+  flex: 1;
+}
+
+.tool {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: var(--muted);
+}
+
+.tool:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.tool.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tool.soon,
+.tool.soon:hover {
+  background: transparent;
+  color: var(--faint);
+  cursor: default;
+}
+
+.tool:hover .tool-tip {
+  visibility: visible;
+  opacity: 1;
+  transition-delay: 0.3s;
+}
+
+.tool:focus-visible .tool-tip {
+  visibility: visible;
+  opacity: 1;
+}
+
 .send {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
+  margin-left: 4px;
   padding: 0;
   border: 0;
-  border-radius: var(--r-inner);
+  border-radius: 50%;
   background: var(--accent);
   color: var(--on-accent);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.send svg {
+  stroke-width: 1.9;
 }
 
 .send:hover:not(:disabled) {
@@ -1480,7 +1709,7 @@ kbd {
 }
 
 .send:disabled {
-  opacity: 0.35;
+  opacity: 0.4;
 }
 
 .send.stop {
@@ -1489,68 +1718,71 @@ kbd {
 }
 
 .hint {
-  margin-top: 7px;
+  margin-top: 8px;
   text-align: center;
   font-size: 11px;
   color: var(--faint);
 }
 
-/* Model picker */
+/* Model picker: a chip in the box's row, and a menu that opens upward. */
 
 .picker {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
-.chip {
+.chip.model {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
+  gap: 7px;
+  min-width: 0;
+  max-width: 280px;
+  height: 32px;
+  padding: 0 8px 0 7px;
+  border: 0;
   border-radius: var(--r-ctl);
-  background: var(--raised);
-  box-shadow: var(--shadow-xs);
+  background: transparent;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
 }
 
-.chip svg {
-  color: var(--muted);
-}
-
-.chip:hover {
-  background: var(--fill);
+.chip.model:hover,
+.chip.model[aria-expanded='true'] {
+  background: var(--hover);
   color: var(--text);
 }
 
-.chip.on {
-  border-color: transparent;
-  background: var(--accent-soft);
-  color: var(--accent);
-  box-shadow: none;
-}
-
-.chip.on svg {
-  color: var(--accent);
-}
-
-.chip .provider {
-  color: var(--text);
-}
-
-.chip .sep {
-  color: var(--faint);
+.chip-model {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chip .caret {
-  margin-right: -3px;
+  flex: none;
+  margin-left: -2px;
   color: var(--faint);
+}
+
+/* A provider's mark: its initial on a round tile. */
+.pmark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--panel);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .menu {
@@ -1597,6 +1829,12 @@ kbd {
   color: var(--muted);
 }
 
+.menu-sep {
+  height: 1px;
+  margin: 4px;
+  background: var(--line-soft);
+}
+
 .menu-item {
   display: flex;
   align-items: center;
@@ -1612,7 +1850,9 @@ kbd {
   text-align: left;
 }
 
-.menu-item:hover {
+.menu-item:hover,
+.menu-item:focus-visible {
+  outline: none;
   background: var(--hover);
   color: var(--text);
 }
@@ -1659,6 +1899,150 @@ kbd {
 
 .menu-link:hover {
   text-decoration: underline;
+}
+
+.model-menu {
+  top: auto;
+  right: auto;
+  bottom: calc(100% + 8px);
+  left: -2px;
+  display: flex;
+  flex-direction: column;
+  width: 300px;
+  max-height: none;
+  overflow: visible;
+  animation: rise 0.12s ease-out;
+}
+
+.mm-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin-bottom: 4px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--faint);
+}
+
+.mm-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: 13px var(--sans);
+}
+
+.mm-search input::placeholder {
+  color: var(--placeholder);
+}
+
+.mm-list {
+  max-height: min(400px, calc(100vh - 280px));
+  overflow-y: auto;
+}
+
+.mm-row {
+  gap: 9px;
+}
+
+.mm-row.current {
+  background: transparent;
+}
+
+.mm-row.current:hover,
+.mm-row.current:focus-visible {
+  background: var(--hover);
+}
+
+.mm-row .menu-label {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.mm-tag,
+.mm-soon {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--r-tiny);
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.mm-row .menu-check,
+.mm-chev,
+.mm-more .mm-soon {
+  margin-left: auto;
+}
+
+.mm-more .mm-soon + .mm-chev {
+  margin-left: 0;
+}
+
+.mm-chev {
+  flex: none;
+  color: var(--faint);
+}
+
+.mm-more.open {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.mm-option > svg {
+  color: var(--muted);
+}
+
+.mm-option .switch {
+  width: 26px;
+  height: 16px;
+}
+
+.mm-option .switch::after {
+  width: 12px;
+  height: 12px;
+}
+
+.mm-option[aria-checked='true'] .switch {
+  background: var(--accent);
+}
+
+.mm-option[aria-checked='true'] .switch::after {
+  transform: translateX(10px);
+}
+
+.mm-option:disabled {
+  opacity: 0.5;
+}
+
+.mm-option.soon,
+.mm-option.soon:hover {
+  background: transparent;
+  color: var(--faint);
+  cursor: default;
+}
+
+.mm-option.soon .mm-soon {
+  margin-left: auto;
+}
+
+.mm-option.soon .switch {
+  margin-left: 8px;
+  opacity: 0.5;
+}
+
+/* Another provider's models, beside the menu. */
+.mm-fly {
+  right: auto;
+  bottom: auto;
+  left: calc(100% + 6px);
+  width: 280px;
+  max-height: 360px;
+  animation: fade-in 0.1s ease-out;
 }
 
 /* ---------- Terminal ---------- */

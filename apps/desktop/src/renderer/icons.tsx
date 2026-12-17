@@ -304,3 +304,44 @@ export const GearIcon = (p: IconProps) => (
     <circle cx="8" cy="8" r="2" />
   </Icon>
 );
+
+export const GlobeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="8" cy="8" r="5.75" />
+    <path d="M2.25 8h11.5M8 2.25c1.6 1.6 2.4 3.5 2.4 5.75S9.6 12.15 8 13.75C6.4 12.15 5.6 10.25 5.6 8S6.4 3.85 8 2.25z" />
+  </Icon>
+);
+
+export const MicIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="5.75" y="2" width="4.5" height="7.5" rx="2.25" />
+    <path d="M3.5 7.75a4.5 4.5 0 0 0 9 0M8 12.25V14" />
+  </Icon>
+);
+
+export const DownIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8 3.25v9.5M4.25 9 8 12.75 11.75 9" />
+  </Icon>
+);
+
+/** A reply to a piece of text: an arrow turning toward it. */
+export const QuoteIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3.25 3v3.75c0 1.24 1 2.25 2.25 2.25h7.25M9.75 6 12.75 9l-3 3" />
+  </Icon>
+);
+
+export const SearchIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="7.25" cy="7.25" r="4.5" />
+    <path d="m10.5 10.5 3 3" />
+  </Icon>
+);
+
+/** A dashed circle: a chat that is not kept. */
+export const TempChatIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8 2.25a5.75 5.75 0 0 1 2.2.44M12.07 3.93a5.75 5.75 0 0 1 1.24 1.87M13.75 8a5.75 5.75 0 0 1-.44 2.2M12.07 12.07a5.75 5.75 0 0 1-1.87 1.24M8 13.75a5.75 5.75 0 0 1-2.2-.44M3.93 12.07a5.75 5.75 0 0 1-1.24-1.87M2.25 8a5.75 5.75 0 0 1 .44-2.2M3.93 3.93A5.75 5.75 0 0 1 5.8 2.69" />
+  </Icon>
+);
