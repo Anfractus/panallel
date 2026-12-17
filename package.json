@@ -20,7 +20,7 @@
     "build": "tsc -b",
     "start": "node packages/tui/dist/index.js",
     "dev": "tsc -b && node packages/tui/dist/index.js",
-    "test": "tsc -b && node --test test/host.test.mjs test/service.test.mjs test/tui.test.mjs test/terminal.test.mjs test/files.test.mjs"
+    "test": "tsc -b && node --test test/host.test.mjs test/service.test.mjs test/tui.test.mjs test/terminal.test.mjs test/files.test.mjs test/changes.test.mjs"
   },
   "devDependencies": {
     "@types/marked-terminal": "^6.1.1",

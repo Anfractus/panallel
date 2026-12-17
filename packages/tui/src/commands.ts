@@ -13,6 +13,8 @@ export type Command =
   | { kind: 'terminal'; machine?: string }
   /** `args`: an optional machine name, then an optional path; the app tells which is which. */
   | { kind: 'files'; args: string }
+  /** The same, for the changes in the git repository the folder is in. */
+  | { kind: 'changes'; args: string }
   | { kind: 'help' }
   | { kind: 'quit' }
   | { kind: 'error'; message: string };
@@ -31,6 +33,7 @@ export const COMMAND_HELP: [string, string][] = [
   ['/delete', 'delete this chat'],
   ['/terminal [machine]', 'open a new terminal, here or on one of your machines'],
   ['/files [machine] [path]', 'browse files, here or on one of your machines'],
+  ['/diff [machine] [path]', 'see what changed since the last git commit'],
   ['/help', 'show this screen'],
   ['/quit', 'exit (ctrl+c)'],
 ];
@@ -100,6 +103,9 @@ export function parseCommand(raw: string): Command | undefined {
     case 'files':
     case 'file':
       return { kind: 'files', args: tail };
+    case 'diff':
+    case 'changes':
+      return { kind: 'changes', args: tail };
     case 'help':
     case '?':
       return { kind: 'help' };

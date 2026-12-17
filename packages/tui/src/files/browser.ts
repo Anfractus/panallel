@@ -46,13 +46,13 @@ export interface Preview {
   scroll: number;
 }
 
-/** A message for an error from diptych-core, safe to show. */
-export function describeError(err: unknown, machine: string | undefined): string {
+/** A message for an error from diptych-core, safe to show; `what` is what it was for. */
+export function describeError(err: unknown, machine: string | undefined, what = 'show files'): string {
   const e = err as CoreError;
   if (e?.code === CoreErrorCode.unknownMethod) {
     return machine
-      ? `The diptych-core on ${machine} is too old to show files. Update it with: diptych-core machine update ${machine}`
-      : 'This diptych-core is too old to show files. Install the latest release.';
+      ? `The diptych-core on ${machine} is too old to ${what}. Update it with: diptych-core machine update ${machine}`
+      : `This diptych-core is too old to ${what}. Install the latest release.`;
   }
   const text = safeText(String(e?.message ?? err)).replace(/^diptych-core:\s*/, '');
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -91,7 +91,8 @@ export class FileBrowser {
 
   /**
    * Opens a folder: absolute, or relative to the machine's home folder.
-   * `select` is the entry to start on, when it is in the folder.
+   * `select` is the entry to start on: in the folder, or deeper inside it,
+   * when the folders on the way open.
    */
   static async open(link: BrowserLink, path: string, onChange: () => void, select?: string): Promise<FileBrowser> {
     const ch = await link.connect(true);
@@ -100,8 +101,20 @@ export class FileBrowser {
     const b = new FileBrowser(link, list.path ?? path, onChange);
     b.folders.set(b.root, folderOf(list));
     b.expanded.add(b.root);
+    if (select && isInside(select, b.root, b.sep)) {
+      const way: string[] = [];
+      for (let p = parentPath(select, b.sep); p && isInside(p, b.root, b.sep); p = parentPath(p, b.sep)) way.unshift(p);
+      for (const p of way) {
+        if (!b.entryRows().some((r) => r.path === p && r.folder)) break;
+        b.expanded.add(p);
+        await b.load(p);
+      }
+    }
     const rows = b.entryRows();
-    b.selected = (rows.find((r) => r.path === select) ?? rows[0])?.path;
+    // What is left of the path, when the file itself is gone.
+    let near = select;
+    while (near && !rows.some((r) => r.path === near)) near = parentPath(near, b.sep);
+    b.selected = (rows.find((r) => r.path === near) ?? rows[0])?.path;
     b.lastIndex = Math.max(0, rows.findIndex((r) => r.path === b.selected));
     b.schedulePreview();
     b.scheduleWatch(0);

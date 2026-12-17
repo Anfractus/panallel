@@ -32,6 +32,8 @@ import { ACTIVITY_MARK, WAITING_MARK, activityOf, cleanText, commandText, descri
 import { useFiles } from './files/useFiles.js';
 import { cut, cutStart, formatSize, numberedLines, safeText } from './files/text.js';
 import { parentPath, relativePath } from './files/tree.js';
+import { CHANGE_MARK, lineDigits, splitRows, unifiedRows, type Change } from './files/git.js';
+import { sideBySideLines, unifiedLines } from './files/diff.js';
 
 type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'confirm' | 'login' | 'terminal' | 'files';
 type Tone = 'info' | 'ok' | 'error';
@@ -62,6 +64,55 @@ function truncate(s: string, w: number): string {
 /** Text padded with spaces to the given width. */
 function padTo(s: string, w: number): string {
   return s + ' '.repeat(Math.max(0, w - stringWidth(s)));
+}
+
+/**
+ * A folder of a machine (this computer when undefined), as typed: without
+ * one, the folder the app was started in here, the home folder on a machine;
+ * `~` is the home folder.
+ */
+function folderPath(machine: string | undefined, where?: string): string {
+  const home = where === '~' || where?.startsWith('~/') || where?.startsWith('~\\');
+  const rest = where && home ? where.slice(2) : where;
+  // On a machine, diptych-core takes relative paths from the home folder.
+  if (machine) return rest || '.';
+  if (!where) return process.cwd();
+  return home ? nodePath.join(os.homedir(), rest ?? '') : nodePath.resolve(process.cwd(), where);
+}
+
+const KIND_WORD: Record<Change['kind'], string> = {
+  modified: 'changed',
+  added: 'new',
+  deleted: 'deleted',
+  renamed: 'renamed',
+  copied: 'copied',
+  untracked: 'new, not added to git',
+  conflict: 'in conflict',
+  typechange: 'changed type',
+};
+
+const KIND_COLOR: Record<Change['kind'], (s: string) => string> = {
+  modified: chalk.yellow,
+  added: chalk.green,
+  deleted: chalk.red,
+  renamed: chalk.cyan,
+  copied: chalk.cyan,
+  untracked: chalk.green,
+  conflict: chalk.red.bold,
+  typechange: chalk.yellow,
+};
+
+/** A line of the changed files: its letter, its path with the folders dimmed, and its line counts. */
+function changeLine(c: Change, width: number, selected: boolean, focused: boolean): string {
+  const counts = c.binary ? 'bytes' : c.added !== undefined ? `+${c.added} −${c.removed}` : '';
+  const room = Math.max(4, width - 2 - (counts ? stringWidth(counts) + 1 : 0));
+  const name = cutStart(safeText(c.path), room);
+  const pad = ' '.repeat(Math.max(0, room - stringWidth(name)));
+  if (selected && focused) return chalk.inverse(padTo(`${CHANGE_MARK[c.kind]} ${name}${pad}${counts ? ` ${counts}` : ''}`, width));
+  const slash = name.lastIndexOf('/');
+  const shownName = chalk.gray(name.slice(0, slash + 1)) + (selected ? chalk.bold(name.slice(slash + 1)) : name.slice(slash + 1));
+  const shownCounts = c.binary ? chalk.gray(counts) : counts ? `${chalk.green(`+${c.added}`)} ${chalk.red(`−${c.removed}`)}` : '';
+  return `${KIND_COLOR[c.kind](CHANGE_MARK[c.kind])} ${shownName}${pad}${counts ? ` ${shownCounts}` : ''}`;
 }
 
 /** Spreads left and right text across the given width. */
@@ -212,9 +263,16 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     linkFor: terms.linkFor,
     onMessage: (text, tone) => flash(text, tone, tone === 'error' ? 10000 : 6000),
   });
-  const filesView = files.browser !== null;
+  const filesView = files.view !== null;
   // The first tree line in view; it moves only as far as the selection needs.
   const treeTop = useRef(0);
+  // The changes view: the first file in view, whether the diff fills the view,
+  // and side by side or not (null: as wide as the view allows).
+  const changesTop = useRef(0);
+  const [diffWide, setDiffWide] = useState(false);
+  const [diffSplit, setDiffSplit] = useState<boolean | null>(null);
+  // As drawn last: rows of the diff, whether they were side by side, and whether they would be by themselves.
+  const diffDrawn = useRef({ rows: 0, split: false, auto: false });
   // The file view went away: give the keys back.
   useEffect(() => {
     if (!filesView && mode === 'files') setMode(sidebarW > 0 ? 'sidebar' : 'input');
@@ -454,19 +512,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
    */
   const openFiles = useCallback(
     (machine: string | undefined, where?: string, select?: string) => {
-      const home = where === '~' || where?.startsWith('~/') || where?.startsWith('~\\');
-      const rest = where && home ? where.slice(2) : where;
-      // On a machine, diptych-core takes relative paths from the home folder.
-      const path = machine
-        ? !rest
-          ? '.'
-          : rest
-        : !where
-          ? process.cwd()
-          : home
-            ? nodePath.join(os.homedir(), rest ?? '')
-            : nodePath.resolve(process.cwd(), where);
-      void files.open(machine, path, select).then((ok) => {
+      void files.open(machine, folderPath(machine, where), select).then((ok) => {
         if (!ok) return;
         terms.hide();
         treeTop.current = 0;
@@ -474,6 +520,20 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       });
     },
     [files.open, terms.hide],
+  );
+
+  /** Shows what changed since the last commit in the git repository a folder is in; paths as for openFiles. */
+  const openChanges = useCallback(
+    (machine: string | undefined, where?: string, select?: string) => {
+      void files.openChanges(machine, folderPath(machine, where), select).then((ok) => {
+        if (!ok) return;
+        terms.hide();
+        changesTop.current = 0;
+        setDiffWide(false);
+        setMode('files');
+      });
+    },
+    [files.openChanges, terms.hide],
   );
 
   const runCommand = useCallback(
@@ -517,13 +577,15 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           return setMode('confirm');
         case 'terminal':
           return newTerminal(cmd.machine);
-        case 'files': {
+        case 'files':
+        case 'changes': {
           // A machine's name first, or 'local' for this computer, then the path.
           const m = /^(\S+)(?:\s+([\s\S]*))?$/.exec(cmd.args);
           const first = m?.[1];
           const machine = first && terms.groups.some((g) => g.machine === first) ? first : undefined;
-          if (first === 'local' || machine) return openFiles(machine, m?.[2]?.trim() || undefined);
-          return openFiles(undefined, cmd.args || undefined);
+          const show = cmd.kind === 'files' ? openFiles : openChanges;
+          if (first === 'local' || machine) return show(machine, m?.[2]?.trim() || undefined);
+          return show(undefined, cmd.args || undefined);
         }
         case 'help':
           return setMode('help');
@@ -533,7 +595,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           return flash(cmd.message, 'error');
       }
     },
-    [current.messages.length, doLogin, doLogout, flash, newTerminal, onQuit, openFiles, openPicker, settings.currency, settings.thinking, startNewChat, terms.groups, updateSettings],
+    [current.messages.length, doLogin, doLogout, flash, newTerminal, onQuit, openChanges, openFiles, openPicker, settings.currency, settings.thinking, startNewChat, terms.groups, updateSettings],
   );
 
   const onSubmit = useCallback(
@@ -640,7 +702,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const sideFrom = Math.max(0, Math.min(sideSel - sideListH + 1, sideLines.length - sideListH));
   const focusList = () => {
     // Over files, the place in the list is their machine's.
-    const near = filesView ? `__newterm:${files.browser?.machine ?? ''}` : currentKey;
+    const near = filesView ? `__newterm:${files.view?.machine ?? ''}` : currentKey;
     setSideKey(sideItems.some((it) => it.key === near) ? near : '__new');
     setMode('sidebar');
     terms.refresh();
@@ -757,6 +819,32 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       return;
     }
 
+    if (mode === 'files' && files.changes) {
+      const v = files.changes;
+      const page = Math.max(1, filesBodyH - 3);
+      const total = diffDrawn.current.rows;
+      if (key.escape) return diffWide ? setDiffWide(false) : leaveFiles();
+      if (key.shift && key.upArrow) return v.scrollDiff(-3, total);
+      if (key.shift && key.downArrow) return v.scrollDiff(3, total);
+      if (key.upArrow) return v.move(-1);
+      if (key.downArrow) return v.move(1);
+      if (key.pageUp) return v.scrollDiff(-page, total);
+      if (key.pageDown) return v.scrollDiff(page, total);
+      if (key.return || key.rightArrow) return setDiffWide(true);
+      if (key.leftArrow) return setDiffWide(false);
+      if (inp === 's') {
+        // Back to what fits the view, when that is what was asked for.
+        const next = !diffDrawn.current.split;
+        return setDiffSplit(next === diffDrawn.current.auto ? null : next);
+      }
+      if (inp === 'r') return v.refresh();
+      if (inp === 'f') {
+        // The file in the tree; a deleted one's folder.
+        const c = v.selectedChange();
+        return openFiles(v.machine, v.root, c ? v.absolute(c.path) : undefined);
+      }
+    }
+
     if (mode === 'files' && files.browser) {
       const b = files.browser;
       const page = Math.max(1, filesBodyH - 2);
@@ -777,6 +865,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         return;
       }
       if (inp === 'r') return b.refresh();
+      if (inp === 'd') return openChanges(b.machine, b.root, b.selected);
     }
 
     if (key.escape) {
@@ -810,6 +899,10 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         // The files of the terminal's folder, or of its machine's home folder.
         if (it.term) openFiles(it.machine, it.term.cwd);
         else openFiles(it.machine);
+      } else if (inp === 'd' && it) {
+        // What changed in the git repository of the terminal's folder.
+        if (it.term) openChanges(it.machine, it.term.cwd);
+        else openChanges(it.machine);
       } else if ((inp === 'x' || key.delete) && it?.term) {
         setClosing(it.term);
         setMode('confirm');
@@ -863,6 +956,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       ['↑↓ → ← enter', 'move and open folders in the file view'],
       ['shift+↑↓ pgup pgdn', 'scroll the file shown'],
       ['backspace', 'go up a folder in the file view'],
+      ['d', 'see what changed since the last git commit, from the list or the file view'],
+      ['enter / s', 'in the changes: show the diff wide / side by side'],
       ['shift+pgup / wheel', 'scroll back through a terminal\'s history'],
       ['↑ ↓ / pgup pgdn', 'scroll messages'],
       ['esc', 'stop the reply / close'],
@@ -962,10 +1057,14 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         : terms.historyUp !== null
         ? '↑↓ pgup pgdn scroll · esc back to live · ctrl+] leave'
         : 'ctrl+] leave the terminal · shift+pgup or wheel: history'
+      : mode === 'files' && files.changes
+        ? diffWide
+          ? '↑↓ file · ← list · s side by side · shift+↑↓ pgup pgdn scroll · f files · r reload · esc back'
+          : '↑↓ select · enter wide · s side by side · shift+↑↓ pgup pgdn scroll · f files · r reload · esc back'
       : mode === 'files'
-        ? '↑↓ select · → ← open, close · shift+↑↓ pgup pgdn scroll · backspace up · r reload · esc back'
+        ? '↑↓ select · → ← open, close · shift+↑↓ pgup pgdn scroll · backspace up · d changes · r reload · esc back'
       : mode === 'sidebar'
-        ? `↑↓ select · enter open · f files${selectedItem?.term ? ' · x close' : ''}${termView ? ' · pgup history' : ''} · tab back`
+        ? `↑↓ select · enter open · f files · d changes${selectedItem?.term ? ' · x close' : ''}${termView ? ' · pgup history' : ''} · tab back`
         : streaming && !termView
           ? 'esc stop · ctrl+r thinking'
           : 'ctrl+p model · ctrl+n new · tab list · /help';
@@ -1081,6 +1180,96 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     );
   }
 
+  let changesPane: React.ReactNode = null;
+  if (files.changes) {
+    const v = files.changes;
+    const focused = mode === 'files';
+    // The list beside the diff; the diff alone when wide, the list alone when the view is narrow.
+    const listW = diffWide ? 0 : treeW;
+    const diffW = diffWide ? filesInnerW : filesInnerW - treeW - 1;
+    const showDiff = diffW >= 10;
+    const listLines: string[] = [];
+    if (listW > 0) {
+      const ch = v.changes;
+      const sel = Math.max(0, ch.findIndex((c) => c.path === v.selected));
+      let top = Math.min(changesTop.current, Math.max(0, ch.length - filesBodyH));
+      if (sel < top) top = sel;
+      else if (sel >= top + filesBodyH) top = sel - filesBodyH + 1;
+      changesTop.current = top;
+      if (!v.loaded) listLines.push(chalk.gray('Loading…'));
+      else if (v.error) listLines.push(...wrapLines(v.error, listW).map((l) => chalk.red(l)));
+      else if (!ch.length) listLines.push(chalk.gray('No changes'), '', ...wrapLines('Nothing differs from the last commit.', listW).map((l) => chalk.gray(l)));
+      else for (const c of ch.slice(top, top + filesBodyH)) listLines.push(changeLine(c, listW, c.path === v.selected, focused));
+    }
+
+    const diffLines: string[] = [];
+    const c = v.selectedChange();
+    const d = v.diff?.path === v.selected ? v.diff : undefined;
+    const auto = diffW >= 120;
+    const split = diffSplit ?? auto;
+    const sideRows = d?.diff && split ? splitRows(d.diff) : [];
+    const oneRows = d?.diff && !split ? unifiedRows(d.diff) : [];
+    const drawn = split ? sideRows.length : oneRows.length;
+    diffDrawn.current = { rows: drawn, split, auto };
+    const bodyH = filesBodyH - 1;
+    const scroll = Math.min(d?.scroll ?? 0, Math.max(0, drawn - 1));
+    if (showDiff && c) {
+      const facts: string[] = [KIND_WORD[c.kind]];
+      if (c.added !== undefined && (c.added || c.removed)) facts.push(`${chalk.green(`+${c.added}`)} ${chalk.red(`−${c.removed}`)}`);
+      if (d?.truncated) facts.push('only the start shown');
+      if (drawn > bodyH) facts.push(`${scroll + 1}–${Math.min(scroll + bodyH, drawn)} of ${drawn}`);
+      const factText = facts.join(chalk.gray(' · '));
+      const name = safeText(c.from ? `${c.from} → ${c.path}` : c.path);
+      diffLines.push(spread(chalk.bold(cutStart(name, Math.max(8, diffW - stringWidth(factText) - 2))), factText, diffW));
+      if (!d || (d.loading && !d.diff && !d.binary && !d.error && !d.note)) diffLines.push(chalk.gray('Loading…'));
+      else if (d.error) diffLines.push('', ...wrapLines(d.error, diffW).map((l) => chalk.red(l)));
+      else if (d.binary) diffLines.push('', chalk.gray('Not a text file.'));
+      else if (d.note) diffLines.push('', chalk.gray(d.note));
+      else if (!drawn) diffLines.push('', chalk.gray(c.kind === 'untracked' || c.kind === 'added' ? 'An empty file.' : 'No line changed.'));
+      else {
+        const digits = d.diff ? lineDigits(d.diff) : 1;
+        diffLines.push(...(split ? sideBySideLines(sideRows, scroll, bodyH, diffW, digits) : unifiedLines(oneRows, scroll, bodyH, diffW, digits)));
+      }
+    } else if (showDiff && listW === 0) diffLines.push(chalk.gray(v.loaded ? 'No changes' : 'Loading…'));
+
+    const homeDir = os.homedir();
+    const rootShown = !v.machine && (v.root === homeDir || v.root.startsWith(homeDir + nodePath.sep)) ? `~${v.root.slice(homeDir.length)}` : v.root;
+    const branch = v.branch ?? (v.head ? `detached at ${v.head.slice(0, 7)}` : v.loaded && !v.error ? 'no commits yet' : '');
+    let added = 0;
+    let removed = 0;
+    for (const x of v.changes) {
+      added += x.added ?? 0;
+      removed += x.removed ?? 0;
+    }
+    const n = v.changes.length;
+    const totals = n ? `${n}${v.truncated ? '+' : ''} ${n === 1 ? 'file' : 'files'}  ${chalk.green(`+${added}`)} ${chalk.red(`−${removed}`)}` : '';
+    const label = ` ${chalk.bold('Changes')}${branch ? ` ${chalk.gray('·')} ${safeText(branch)}` : ''} ${chalk.gray('·')} `;
+    const where = cutStart(safeText(rootShown), Math.max(10, filesInnerW - stringWidth(label) - stringWidth(totals) - stringWidth(onMachine(v.machine)) - 3));
+    const title = spread(`${label}${where}${chalk.gray(onMachine(v.machine))}`, `${totals} `, filesInnerW);
+    changesPane = (
+      <Box flexDirection="column" width={rightW} height={mainH} borderStyle="round" borderColor={focused ? 'cyan' : 'gray'}>
+        <Text>{title}</Text>
+        <Box flexDirection="row" height={filesBodyH}>
+          {listW > 0 && (
+            <Box width={listW} height={filesBodyH} overflow="hidden">
+              <Text>{listLines.join('\n')}</Text>
+            </Box>
+          )}
+          {listW > 0 && showDiff && (
+            <Box width={1} height={filesBodyH} overflow="hidden">
+              <Text color="gray">{Array.from({ length: filesBodyH }, () => '│').join('\n')}</Text>
+            </Box>
+          )}
+          {showDiff && (
+            <Box width={diffW} height={filesBodyH} overflow="hidden">
+              <Text>{diffLines.slice(0, filesBodyH).join('\n')}</Text>
+            </Box>
+          )}
+        </Box>
+      </Box>
+    );
+  }
+
   return (
     <Box flexDirection="column" width={cols} height={rows - 1}>
       <Box flexDirection="row" height={mainH}>
@@ -1126,7 +1315,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
             })}
           </Box>
         )}
-        {termPane ?? filesPane ?? (
+        {termPane ?? filesPane ?? changesPane ?? (
         <Box flexDirection="column" width={rightW}>
           <Box flexDirection="column" height={chatBoxH} borderStyle="round" borderColor="gray" paddingX={1}>
             <Text>{header}</Text>

@@ -9,7 +9,7 @@ Diptych is built by [Anfractus](https://github.com/Anfractus).
 ## Why Diptych
 
 - **Replies keep going.** Close the window in the middle of a long answer and Diptych finishes it anyway. Open Diptych again and the full reply is waiting. You can also start a new chat while another reply is still being written.
-- **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Programs in it keep running after you close Diptych, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer, and browse their files without leaving Diptych.
+- **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Programs in it keep running after you close Diptych, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer, and browse their files and see what changed without leaving Diptych.
 - **Every model, one window.** DeepSeek, ChatGPT and the OpenAI API side by side. Press `ctrl+p` and pick another model mid-conversation.
 - **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed.
 - **Know what you spend.** Every pay-as-you-go reply shows its token count and cost, plus a running total for the chat. DeepSeek's peak and off-peak prices are applied automatically, and you can show costs in your own currency too.
@@ -91,6 +91,14 @@ See what is in a project without leaving Diptych. Type `/files` to browse the fo
 
 Folders sit on the left and open in place with `→` or `enter`. The selected file is shown on the right with line numbers, so you can read code, logs and configs as they are. Scroll it with `shift+↑ ↓` or `pgup pgdn`, press `backspace` to go up a folder, and `esc` to go back. The view keeps itself up to date: when a build writes a file or an agent edits one, the tree and the file on screen change with it, on your servers too. Files are only ever read, never changed, and names and text that try to pass escape sequences to your terminal are shown as plain symbols.
 
+## Changes
+
+See what you or your agents changed since the last commit. Type `/diff` in a git repository, `/diff ~/code/web` for another one, or `/diff my-server ~/app` for one on your servers. Press `d` on a terminal in the list to see the changes in its folder, or `d` in the file view.
+
+Changed files are listed on the left with what happened to them (`M` changed, `A` added, `D` deleted, `R` renamed, `?` not added to git yet) and how many lines each gained and lost. The selected file's changes are on the right, with the line numbers of the last commit and of the file now. Press `enter` to give the diff the whole view, and `s` to switch between one column and side by side; with room enough, diffs are side by side by themselves. Staged or not, everything that differs from the last commit is shown.
+
+The list keeps up as you work: save a file, let an agent edit one, or make a commit, and it changes with it. Press `f` to see the selected file in the file view. Diptych only reads your repository: git runs without taking any lock, so it never gets in the way of the git commands you or your agents run.
+
 ## Commands
 
 | Command | What it does |
@@ -106,6 +114,7 @@ Folders sit on the left and open in place with `→` or `enter`. The selected fi
 | `/delete` | Delete the current chat |
 | `/terminal [machine]` | Open a new terminal, on this computer or on one of your servers |
 | `/files [machine] [folder]` | Browse files, on this computer or on one of your servers |
+| `/diff [machine] [folder]` | See what changed since the last git commit |
 | `/help` | Show all commands and shortcuts |
 | `/quit` | Exit |
 
@@ -122,6 +131,8 @@ Folders sit on the left and open in place with `→` or `enter`. The selected fi
 | `ctrl+]` | Leave a terminal and go back to the list |
 | `x` | Close the terminal selected in the list |
 | `f` | Browse the folder of the terminal selected in the list |
+| `d` | See what changed in the git repository of the terminal selected in the list |
+| `enter`, `s` | In the changes: give the diff the whole view, show it side by side |
 | `shift+pgup`, mouse wheel | Scroll back through a terminal's history |
 | `enter`, `s` | In a terminal marked `↻`: run its program again, or open a shell instead |
 | `↑ ↓`, `pgup pgdn` | Scroll through messages |
@@ -160,7 +171,7 @@ If one of these files is ever damaged, Diptych never overwrites it. It moves the
 - [x] Chats that keep running after you close the window
 - [ ] Coding agents that keep running after you close the window. Start a chat in your terminal and pick it up in the desktop app
 - [x] A file tree and file viewer that follow every change, on your computer and your servers
-- [ ] See what your agents changed with side-by-side diffs
+- [x] See what your agents changed with side-by-side diffs
 - [x] Terminals on your own servers over SSH: your agents keep running there, even while your laptop is off
 - [x] See at a glance when an agent is working, done or waiting for you
 - [x] Terminals that come back after you restart your computer

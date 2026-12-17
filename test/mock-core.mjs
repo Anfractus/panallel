@@ -9,8 +9,8 @@
 // terminals in a folder of its own, and one marked `unreachable` fails like ssh;
 // one marked `noMux` stands for a diptych-core from before `connect --mux`.
 // Files are this computer's, whatever the machine; relative paths start at
-// MOCK_CORE_FILES_HOME (or the state folder). One marked `noFiles` stands for
-// a diptych-core from before files.
+// MOCK_CORE_FILES_HOME (or the state folder), where `command.run` also starts.
+// One marked `noFiles` stands for a diptych-core from before files and commands.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -108,6 +108,9 @@ function handle(req) {
     case 'file.watch':
       if (noFiles) return fail(-32601, 'unknown method');
       return files(req, reply, fail);
+    case 'command.run':
+      if (noFiles) return fail(-32601, 'unknown method');
+      return runCommand(req.params ?? {}, reply, fail);
     case 'terminal.list':
       return reply({ terminals: list });
     case 'terminal.start': {
@@ -210,6 +213,54 @@ function files(req, reply, fail) {
     return fileError(err, roots[0], fail);
   }
   reply({ paths: roots });
+}
+
+/** Runs a program as diptych-core does: no shell, output capped, a time limit. */
+function runCommand(p, reply, fail) {
+  const [file, ...rest] = p.argv ?? [];
+  const cwd = resolvePath(p.cwd ?? '.');
+  if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) return fail(-32003, `${cwd} is not a folder`);
+  const max = p.max_output ?? 1 << 20;
+  const child = spawn(file, rest, { cwd, env: { ...process.env, ...(p.env ?? {}) }, windowsHide: true });
+  const out = { stdout: [], stderr: [] };
+  const size = { stdout: 0, stderr: 0 };
+  const cut = { stdout: false, stderr: false };
+  for (const name of ['stdout', 'stderr']) {
+    child[name].on('data', (b) => {
+      const room = max - size[name];
+      if (b.length > room) cut[name] = true;
+      if (room <= 0) return;
+      out[name].push(b.subarray(0, room));
+      size[name] += Math.min(room, b.length);
+    });
+  }
+  child.stdin.on('error', () => undefined);
+  child.stdin.end(p.input ?? '');
+  let timedOut = false;
+  let done = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    child.kill();
+  }, p.timeout_ms ?? 60000);
+  child.on('error', (err) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    fail(-32003, err.code === 'ENOENT' ? `cannot find ${file}` : `cannot start ${file}: ${err.code}`);
+  });
+  child.on('close', (code) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    reply({
+      exit_code: timedOut || code === null ? undefined : code,
+      timed_out: timedOut,
+      stdout: Buffer.concat(out.stdout).toString(p.encoding === 'base64' ? 'base64' : 'utf8'),
+      stderr: Buffer.concat(out.stderr).toString(p.encoding === 'base64' ? 'base64' : 'utf8'),
+      stdout_truncated: cut.stdout,
+      stderr_truncated: cut.stderr,
+    });
+  });
 }
 
 function onFrame(kind, payload) {
