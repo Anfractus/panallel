@@ -2,7 +2,7 @@
 // The window shows text from chats, terminals and other machines; if a page
 // ever ran something it should not, it still could only ask for these.
 import type { TermRef } from '@diptych/client/terminal/link.js';
-import { CHAT_METHODS, type ChatMethod } from '../shared/api.js';
+import { CHAT_METHODS, FILES_ACTIONS, type ChatMethod, type FilesAction, type FilesKind } from '../shared/api.js';
 
 /** The same rule diptych-core has for machine names. */
 const MACHINE = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -50,6 +50,26 @@ export function seq(v: unknown): number {
 export function text(v: unknown, max = MAX_INPUT): string {
   if (typeof v === 'string' && v.length <= max) return v;
   throw new BadRequest('Bad text.');
+}
+
+export function filesKind(v: unknown): FilesKind {
+  if (v === 'tree' || v === 'changes') return v;
+  throw new BadRequest('Bad request.');
+}
+
+export function filesAction(v: unknown): FilesAction {
+  if (typeof v === 'string' && (FILES_ACTIONS as readonly string[]).includes(v)) return v as FilesAction;
+  throw new BadRequest('Bad request.');
+}
+
+/** A path of a file or folder, on this computer or a machine. */
+export function filePath(v: unknown): string {
+  if (typeof v === 'string' && v.length > 0 && v.length <= 4096 && !v.includes('\0')) return v;
+  throw new BadRequest('Bad path.');
+}
+
+export function optionalPath(v: unknown): string | undefined {
+  return v === undefined || v === null || v === '' ? undefined : filePath(v);
 }
 
 /** A web address to open in the browser; anything else is refused. */

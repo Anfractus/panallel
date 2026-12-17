@@ -8,7 +8,9 @@ import { Terminal } from '@xterm/xterm';
 import { ACTIVITY_MARK, activityOf, cleanText, commandText, describeActivity } from '@diptych/client/terminal/activity.js';
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import { terminalName } from '@diptych/client/terminal/names.js';
+import type { FilesKind } from '../shared/api.js';
 import { api } from './api.js';
+import { ChangesIcon, FolderIcon } from './icons.js';
 
 type State = 'connecting' | 'running' | 'ended' | 'lost' | 'closed' | 'waiting';
 
@@ -18,6 +20,8 @@ interface Props {
   info: Term | undefined;
   onNotice: (text: string, tone: 'info' | 'ok' | 'error') => void;
   onClosed: () => void;
+  /** Files or changes in the terminal's folder. */
+  onOpenFiles: (kind: FilesKind) => void;
 }
 
 const THEME = {
@@ -48,7 +52,7 @@ const HIDE_CURSOR = '\x1b[?25l';
 
 const sameRef = (a: TermRef, b: TermRef) => a.id === b.id && a.machine === b.machine;
 
-export function TerminalView({ termRef, info, onNotice, onClosed }: Props) {
+export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
   const termRefCurrent = useRef(termRef);
   termRefCurrent.current = termRef;
@@ -256,6 +260,16 @@ export function TerminalView({ termRef, info, onNotice, onClosed }: Props) {
         </div>
         <div className="bar-right">
           {status ? <span className={`status state-${state}`}>{status}</span> : null}
+          {t?.cwd && !confirming ? (
+            <>
+              <button type="button" className="ghost with-icon" onClick={() => onOpenFiles('tree')} title="Files in its folder">
+                <FolderIcon /> Files
+              </button>
+              <button type="button" className="ghost with-icon" onClick={() => onOpenFiles('changes')} title="What changed in its folder since the last commit">
+                <ChangesIcon /> Changes
+              </button>
+            </>
+          ) : null}
           {confirming ? (
             <span className="confirm">
               Close “{name}”?{closeWarning ? ` ${closeWarning}` : ''}

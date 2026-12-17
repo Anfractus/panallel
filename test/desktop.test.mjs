@@ -1,7 +1,8 @@
 // The desktop app's main process, without Electron: what the window may ask
-// for, and the terminals it shows (against the mock diptych-core).
+// for, and the terminals and files it shows (against the mock diptych-core).
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { CoreChannel } from '../packages/client/dist/terminal/core.js';
 import { ChatBridge } from '../apps/desktop/dist/main/chat.js';
 import * as check from '../apps/desktop/dist/main/checks.js';
+import { FilesHub, folderLabel, folderPath } from '../apps/desktop/dist/main/files.js';
 import { TerminalHub } from '../apps/desktop/dist/main/terminals.js';
+import { FILES_ACTIONS } from '../apps/desktop/dist/shared/api.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MOCK = { file: process.execPath, args: [path.join(here, 'mock-core.mjs')] };
@@ -29,6 +32,15 @@ after(() => {
     }
   }
 });
+
+// Git here reads none of this computer's settings, so the tests see the same git everywhere.
+const gitHome = tempDir('diptych-git-home-');
+fs.writeFileSync(path.join(gitHome, 'config'), '[user]\n\tname = Test\n\temail = test@example.com\n[core]\n\tautocrlf = false\n');
+process.env.GIT_CONFIG_GLOBAL = path.join(gitHome, 'config');
+process.env.GIT_CONFIG_NOSYSTEM = '1';
+process.env.GIT_CEILING_DIRECTORIES = fs.realpathSync(os.tmpdir());
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const samePath = (a, b) => (process.platform === 'win32' ? a?.toLowerCase() === b?.toLowerCase() : a === b);
 
 async function until(ok, what, ms = 10000) {
   const start = Date.now();
@@ -175,4 +187,139 @@ test('A terminal closed elsewhere leaves the screen', async () => {
   await until(() => r.term.some((e) => e.kind === 'closed' && e.seq === 7), 'the closed event', 20000);
   assert.ok(r.notices.some((n) => n.text === 'The terminal was closed.'));
   hub.close();
+});
+
+test('File views open where asked, and from the home folder when not', () => {
+  const home = path.join(os.tmpdir(), 'someone');
+  assert.equal(folderPath(undefined, undefined, home), home);
+  assert.equal(folderPath(undefined, '~', home), home);
+  assert.equal(folderPath(undefined, '~/src', home), path.join(home, 'src'));
+  assert.equal(folderPath(undefined, 'src', home), path.join(home, 'src'));
+  // A machine's diptych-core takes paths from its own home folder.
+  assert.equal(folderPath('vps', undefined, home), '.');
+  assert.equal(folderPath('vps', '~', home), '.');
+  assert.equal(folderPath('vps', '~/app', home), 'app');
+  assert.equal(folderPath('vps', '/srv/app', home), '/srv/app');
+  assert.equal(folderLabel(home, undefined, home), '~');
+  assert.equal(folderLabel(path.join(home, 'src'), undefined, home), `~${path.sep}src`);
+  assert.equal(folderLabel(home + '-else', undefined, home), home + '-else');
+  assert.equal(folderLabel('/home/someone', 'vps', home), '/home/someone');
+});
+
+test('What the window asks of the file view is checked', () => {
+  for (const k of ['tree', 'changes']) assert.equal(check.filesKind(k), k);
+  for (const k of ['files', '', 1, undefined, null, '__proto__']) assert.throws(() => check.filesKind(k), check.BadRequest);
+  for (const a of FILES_ACTIONS) assert.equal(check.filesAction(a), a);
+  for (const a of ['close', 'write', 'toString', '__proto__', '', 2, null]) assert.throws(() => check.filesAction(a), check.BadRequest);
+  assert.equal(check.filePath('C:\\Users\\someone'), 'C:\\Users\\someone');
+  assert.equal(check.filePath('/srv/app'), '/srv/app');
+  for (const p of ['', 'a\0b', 'x'.repeat(4097), 3, {}, ['/srv']]) assert.throws(() => check.filePath(p), check.BadRequest);
+  for (const p of [undefined, null, '']) assert.equal(check.optionalPath(p), undefined);
+  assert.throws(() => check.optionalPath('a\0'), check.BadRequest);
+});
+
+test('The file view shows a folder, a file and what changed, and stops when closed', async () => {
+  process.env.MOCK_CORE_STATE = tempDir('diptych-desktop-core-');
+  const dir = fs.realpathSync(tempDir('diptych-desktop-repo-'));
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.writeFileSync(path.join(dir, 'src', 'main.rs'), 'fn main() {\n    println!("one");\n}\n');
+  fs.writeFileSync(path.join(dir, 'README.md'), '# Hello\n');
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'first');
+  fs.writeFileSync(path.join(dir, 'src', 'main.rs'), 'fn main() {\n    println!("two");\n}\n');
+  fs.writeFileSync(path.join(dir, 'notes.md'), 'new\n');
+
+  const r = recorder();
+  const terms = new TerminalHub(r.handlers, { core: MOCK });
+  const sent = [];
+  // The repository stands in for the home folder.
+  const files = new FilesHub((m) => terms.link(m), (s) => sent.push(s), dir);
+  const last = () => sent.at(-1);
+  // A long preview or diff is sent once, when it changes; the window keeps it.
+  const kept = (kind, field) => {
+    for (let i = sent.length - 1; i >= 0; i--) {
+      const s = sent[i];
+      if (s?.kind !== kind || s.id !== last()?.id) return null;
+      if (s[field + 'Changed']) return s[field];
+    }
+    return null;
+  };
+  try {
+    const tree = await files.open('tree', undefined, undefined);
+    assert.equal(tree, last());
+    assert.equal(tree.kind, 'tree');
+    assert.ok(samePath(tree.root, dir));
+    assert.equal(tree.label, '~');
+    assert.equal(tree.parent, true);
+    const names = tree.rows.filter((x) => x.kind === 'entry').map((x) => x.name);
+    for (const n of ['.git', 'src', 'README.md', 'notes.md']) assert.ok(names.includes(n), n);
+    // Folders come first.
+    assert.ok(names.indexOf('src') < names.indexOf('README.md'));
+
+    const readme = tree.rows.find((x) => x.name === 'README.md');
+    files.select(readme.path);
+    await until(() => kept('tree', 'preview')?.path === readme.path && kept('tree', 'preview').lines, 'the preview');
+    assert.equal(kept('tree', 'preview').lines[0], '# Hello');
+    assert.equal(last().selected, readme.path);
+
+    const src = tree.rows.find((x) => x.name === 'src');
+    await files.toggle(src.path);
+    await until(() => last().rows?.some((x) => x.name === 'main.rs' && x.depth === 1), 'the open folder');
+    await files.toggle(src.path);
+    await until(() => !last().rows.some((x) => x.name === 'main.rs'), 'the closed folder');
+    await files.act('first');
+    await until(() => last().selected === tree.rows.find((x) => x.kind === 'entry').path, 'the first entry');
+
+    // The changes in the repository of the selected file.
+    files.select(readme.path);
+    await files.act('switch');
+    assert.equal(last().kind, 'changes');
+    assert.equal(last().id, tree.id + 1);
+    await until(() => last().loaded, 'the changes');
+    assert.equal(last().branch, 'main');
+    assert.deepEqual(
+      last().changes.map((c) => [c.kind, c.path]),
+      [
+        ['untracked', 'notes.md'],
+        ['modified', 'src/main.rs'],
+      ],
+    );
+    files.select('src/main.rs');
+    await until(() => kept('changes', 'diff')?.path === 'src/main.rs' && !kept('changes', 'diff').loading, 'the diff');
+    const lines = kept('changes', 'diff').diff.hunks.flatMap((h) => h.lines.filter((l) => l.kind !== 'context').map((l) => `${l.kind} ${l.text}`));
+    assert.deepEqual(lines, ['del     println!("one");', 'add     println!("two");']);
+    // A change made meanwhile shows up by itself.
+    fs.writeFileSync(path.join(dir, 'later.txt'), 'later\n');
+    await until(() => last().changes.some((c) => c.path === 'later.txt'), 'a change made meanwhile');
+
+    // Back to the tree, on the same file.
+    await files.act('switch');
+    assert.equal(last().kind, 'tree');
+    assert.ok(samePath(last().selected, path.join(dir, 'src', 'main.rs')));
+    assert.ok(last().rows.some((x) => x.name === 'main.rs'));
+
+    // Up a folder, with the one it came from selected.
+    await files.act('parent');
+    assert.ok(samePath(last().root, path.dirname(dir)));
+    assert.ok(samePath(last().selected, dir));
+
+    // A folder outside any repository says so.
+    const plain = fs.realpathSync(tempDir('diptych-desktop-plain-'));
+    const before = last().id;
+    await assert.rejects(files.open('changes', undefined, plain), /is not in a git repository/);
+    // The view that was open stays open.
+    assert.equal(last().kind, 'tree');
+    assert.equal(last().id, before);
+
+    files.close();
+    assert.equal(last(), null);
+    const count = sent.length;
+    fs.writeFileSync(path.join(dir, 'after.txt'), 'after\n');
+    await new Promise((res) => setTimeout(res, 600));
+    assert.equal(sent.length, count);
+  } finally {
+    files.close();
+    terms.close();
+  }
 });

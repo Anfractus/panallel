@@ -4,7 +4,8 @@ import { ACTIVITY_MARK, WAITING_MARK, activityOf, cleanText } from '@diptych/cli
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import { terminalName } from '@diptych/client/terminal/names.js';
 import type { ChatSummary } from '@diptych/protocol/types.js';
-import type { TermGroup } from '../shared/api.js';
+import type { FilesKind, TermGroup } from '../shared/api.js';
+import { ChangesIcon, FolderIcon } from './icons.js';
 
 interface Props {
   groups: TermGroup[];
@@ -19,6 +20,8 @@ interface Props {
   onDeleteChat: (id: string) => void;
   onNewTerm: (machine: string | undefined) => void;
   onOpenTerm: (ref: TermRef) => void;
+  /** `where`: a folder; the machine's home folder when left out. */
+  onOpenFiles: (kind: FilesKind, machine: string | undefined, where?: string) => void;
 }
 
 function TermMark({ t }: { t: Term }) {
@@ -67,6 +70,9 @@ export function Sidebar(p: Props) {
                       {head.note}
                     </span>
                   ) : null}
+                  <button type="button" className="icon push" onClick={() => p.onOpenFiles('tree', g.machine)} title={g.machine ? `Files on ${g.machine}` : 'Files in your home folder'} aria-label="Files">
+                    <FolderIcon />
+                  </button>
                   <button type="button" className="icon" onClick={() => p.onNewTerm(g.machine)} title={g.machine ? `New terminal on ${g.machine}` : 'New terminal'} aria-label="New terminal">
                     +
                   </button>
@@ -81,6 +87,16 @@ export function Sidebar(p: Props) {
                           <span className="item-text">{cleanText(terminalName(t))}</span>
                           {t.status === 'exited' && !t.waiting ? <span className="item-note">ended</span> : null}
                         </button>
+                        {t.cwd ? (
+                          <span className="item-actions">
+                            <button type="button" onClick={() => p.onOpenFiles('tree', g.machine, t.cwd)} title="Files in its folder" aria-label="Files">
+                              <FolderIcon />
+                            </button>
+                            <button type="button" onClick={() => p.onOpenFiles('changes', g.machine, t.cwd)} title="What changed in its folder" aria-label="Changes">
+                              <ChangesIcon />
+                            </button>
+                          </span>
+                        ) : null}
                       </li>
                     );
                   })}

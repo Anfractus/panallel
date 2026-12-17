@@ -134,6 +134,8 @@ test('Folders are browsed, previewed and kept up to date', async () => {
     assert.deepEqual(names(), ['src', '.hidden', 'image.bin', 'README.md']);
     assert.equal(b.selected, path.join(dir, 'src'));
     assert.equal(b.preview, undefined);
+    // Changes open in the selected folder, or in the folder of the selected file.
+    assert.equal(b.selectedFolder(), path.join(dir, 'src'));
 
     // Folders open in place.
     await b.right();
@@ -142,6 +144,7 @@ test('Folders are browsed, previewed and kept up to date', async () => {
     assert.equal(b.selected, path.join(dir, 'src', 'main.rs'));
     await until(() => b.preview?.lines, 'the preview');
     assert.deepEqual(b.preview.lines, ['fn main() {', '\tprintln!("hi");', '}']);
+    assert.equal(b.selectedFolder(), path.join(dir, 'src'));
 
     // ← goes back to the folder, and closes it.
     b.left();
@@ -153,6 +156,7 @@ test('Folders are browsed, previewed and kept up to date', async () => {
     b.move(2);
     await until(() => b.preview?.path === path.join(dir, 'image.bin') && !b.preview.loading, 'the binary preview');
     assert.equal(b.preview.binary, true);
+    assert.equal(b.selectedFolder(), dir);
 
     // Changes show up by themselves: a new file, then a change to the one shown.
     b.move(1);

@@ -3,6 +3,10 @@
 // through this, and the main process checks every request.
 import type { Events, Methods } from '@diptych/protocol/rpc.js';
 import type { LinkState, Term, TermRef } from '@diptych/client/terminal/link.js';
+import type { Preview } from '@diptych/client/files/browser.js';
+import type { DiffView } from '@diptych/client/files/changes.js';
+import type { Change } from '@diptych/client/files/git.js';
+import type { Row, Sep } from '@diptych/client/files/tree.js';
 
 /** Chat service methods the window may call. Keys, sign-in and stopping the service are not among them. */
 export const CHAT_METHODS = ['state.get', 'chat.list', 'chat.get', 'chat.send', 'chat.stop', 'chat.delete', 'settings.set', 'models.list'] as const;
@@ -38,6 +42,54 @@ export type TermEvent =
   | { kind: 'lost'; seq: number }
   | { kind: 'closed'; seq: number };
 
+/** A folder tree, or what changed in a git repository. */
+export type FilesKind = 'tree' | 'changes';
+
+/** What the keys do in the file view. `parent`: up a folder. `switch`: from the tree to the changes, or back. */
+export const FILES_ACTIONS = ['up', 'down', 'pageUp', 'pageDown', 'first', 'last', 'left', 'right', 'enter', 'refresh', 'parent', 'switch'] as const;
+export type FilesAction = (typeof FILES_ACTIONS)[number];
+
+interface FilesBase {
+  /** A new number for each view opened. */
+  id: number;
+  /** Undefined for this computer. */
+  machine?: string;
+  root: string;
+  /** The root as people know it: the home folder here as `~`. */
+  label: string;
+  sep: Sep;
+  /** Changes are heard as they happen; otherwise only a refresh, or a look every few seconds, shows them. */
+  watching: boolean;
+}
+
+/** The file view as it is now. Text in it comes from files and git: show it with safeText. */
+export type FilesState =
+  | (FilesBase & {
+      kind: 'tree';
+      rows: Row[];
+      selected?: string;
+      /** There is a folder above the root. */
+      parent: boolean;
+      /** The preview is sent only when it changed; otherwise the last one stands. */
+      previewChanged: boolean;
+      preview: Preview | null;
+    })
+  | (FilesBase & {
+      kind: 'changes';
+      branch?: string;
+      /** The commit checked out; undefined before the first commit. */
+      head?: string;
+      changes: Change[];
+      truncated: boolean;
+      /** Git answered at least once. */
+      loaded: boolean;
+      error?: string;
+      selected?: string;
+      /** The diff is sent only when it changed; otherwise the last one stands. */
+      diffChanged: boolean;
+      diff: DiffView | null;
+    });
+
 export interface DiptychApi {
   platform: string;
   /** Set for automated checks: the terminal is drawn so its text can be read. */
@@ -66,6 +118,18 @@ export interface DiptychApi {
     resume(ref: TermRef, shell: boolean): Promise<void>;
     /** A notification about a terminal was clicked: show it. */
     onShow(fn: (ref: TermRef) => void): () => void;
+  };
+  /** Files and changes: they are only read, never written. */
+  files: {
+    /** `where`: a folder, from the home folder when relative; the home folder when left out. `select`: an absolute path to start on. */
+    open(kind: FilesKind, machine: string | undefined, where?: string, select?: string): Promise<FilesState | null>;
+    /** The view as it changes; null once it is closed. */
+    onState(fn: (state: FilesState | null) => void): () => void;
+    select(path: string): Promise<void>;
+    /** Opens or closes a folder of the tree. */
+    toggle(path: string): Promise<void>;
+    act(action: FilesAction): Promise<void>;
+    close(): void;
   };
   onNotice(fn: (notice: { text: string; tone: Tone }) => void): () => void;
   /** Opens a web link in the browser. */

@@ -1,16 +1,34 @@
 // The window: what is on screen, kept in step with the chat service and
 // diptych-core through the main process.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Preview } from '@diptych/client/files/browser.js';
+import type { DiffView } from '@diptych/client/files/changes.js';
 import type { TermRef } from '@diptych/client/terminal/link.js';
 import type { Chat, ChatSummary, ProviderStatus, Settings } from '@diptych/protocol/types.js';
-import type { TermGroup, Tone } from '../shared/api.js';
+import type { FilesAction, FilesKind, FilesState, TermGroup, Tone } from '../shared/api.js';
 import { api } from './api.js';
+import { ChangesPane } from './ChangesPane.js';
 import { ChatView } from './ChatView.js';
+import { FilesPane } from './FilesPane.js';
 import { applyDelta, draftChat, withChat } from './chats.js';
 import { Sidebar } from './Sidebar.js';
 import { TerminalView } from './TerminalView.js';
 
-type View = { kind: 'chat' } | { kind: 'terminal'; ref: TermRef };
+type MainView = { kind: 'chat' } | { kind: 'terminal'; ref: TermRef };
+/** The file view goes back to where it was opened from. */
+type View = MainView | { kind: 'files'; back: MainView };
+/** The file view, with the last preview or diff kept, since those are sent only when they change. */
+interface FilesShown {
+  state: FilesState;
+  preview: Preview | null;
+  diff: DiffView | null;
+}
+
+function mergeFiles(prev: FilesShown | null, s: FilesState): FilesShown {
+  const same = prev?.state.kind === s.kind && prev.state.id === s.id;
+  if (s.kind === 'tree') return { state: s, preview: s.previewChanged ? s.preview : same ? (prev?.preview ?? null) : null, diff: null };
+  return { state: s, preview: null, diff: s.diffChanged ? s.diff : same ? (prev?.diff ?? null) : null };
+}
 type Boot = { kind: 'starting' } | { kind: 'ready' } | { kind: 'failed'; message: string };
 interface Notice {
   id: number;
@@ -38,6 +56,7 @@ export function App() {
   const [groups, setGroups] = useState<TermGroup[]>([]);
   const [coreMissing, setCoreMissing] = useState<string | null>(null);
   const [view, setView] = useState<View>({ kind: 'chat' });
+  const [files, setFiles] = useState<FilesShown | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
   const currentIdRef = useRef(current.id);
   const streamRef = useRef<Stream | null>(null);
@@ -154,7 +173,19 @@ export function App() {
 
   // ---------- Terminals ----------
   useEffect(() => {
-    const offs = [api.terminals.onList(setGroups), api.terminals.onShow((ref) => setView({ kind: 'terminal', ref }))];
+    const offs = [
+      api.terminals.onList(setGroups),
+      api.terminals.onShow((ref) => setView({ kind: 'terminal', ref })),
+      // Every state comes this way, a newly opened view's too, in the order it was sent.
+      api.files.onState((s) => {
+        if (!s) {
+          setFiles(null);
+          setView((v) => (v.kind === 'files' ? v.back : v));
+          return;
+        }
+        setFiles((prev) => mergeFiles(prev, s));
+      }),
+    ];
     void api.terminals.missing().then((why) => {
       setCoreMissing(why);
       if (why) return;
@@ -238,6 +269,30 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [newChat]);
 
+  // ---------- Files and changes ----------
+  const openFiles = useCallback(
+    async (kind: FilesKind, machine: string | undefined, where?: string, select?: string) => {
+      try {
+        const s = await api.files.open(kind, machine, where, select);
+        if (s) setView((v) => (v.kind === 'files' ? v : { kind: 'files', back: v }));
+      } catch (err) {
+        notify((err as Error).message, 'error');
+      }
+    },
+    [notify],
+  );
+  const closeFiles = useCallback(() => setView((v) => (v.kind === 'files' ? v.back : v)), []);
+  const filesAct = useCallback((action: FilesAction) => void api.files.act(action).catch((err: Error) => notify(err.message, 'error')), [notify]);
+  const filesSelect = useCallback((path: string) => void api.files.select(path).catch((err: Error) => notify(err.message, 'error')), [notify]);
+  const filesToggle = useCallback((path: string) => void api.files.toggle(path).catch((err: Error) => notify(err.message, 'error')), [notify]);
+  // Leaving the file view stops it: nothing is watched for a view no one sees.
+  const filesShown = view.kind === 'files';
+  useEffect(() => {
+    if (filesShown) return;
+    api.files.close();
+    setFiles(null);
+  }, [filesShown]);
+
   const shownTerm = view.kind === 'terminal' ? view.ref : null;
   const shownInfo = shownTerm ? groups.find((g) => g.machine === shownTerm.machine)?.terminals.find((t) => t.id === shownTerm.id) : undefined;
 
@@ -276,9 +331,22 @@ export function App() {
         onDeleteChat={deleteChat}
         onNewTerm={(m) => void newTerm(m)}
         onOpenTerm={(ref) => setView({ kind: 'terminal', ref })}
+        onOpenFiles={(kind, machine, where) => void openFiles(kind, machine, where)}
       />
-      {shownTerm ? (
-        <TerminalView termRef={shownTerm} info={shownInfo} onNotice={notify} onClosed={() => setView({ kind: 'chat' })} />
+      {view.kind === 'files' && files ? (
+        files.state.kind === 'tree' ? (
+          <FilesPane state={files.state} preview={files.preview} onAct={filesAct} onSelect={filesSelect} onToggle={filesToggle} onClose={closeFiles} />
+        ) : (
+          <ChangesPane state={files.state} diff={files.diff} onAct={filesAct} onSelect={filesSelect} onClose={closeFiles} />
+        )
+      ) : shownTerm ? (
+        <TerminalView
+          termRef={shownTerm}
+          info={shownInfo}
+          onNotice={notify}
+          onClosed={() => setView({ kind: 'chat' })}
+          onOpenFiles={(kind) => void openFiles(kind, shownTerm.machine, shownInfo?.cwd)}
+        />
       ) : (
         <ChatView chat={current} streamingIndex={streamingIndex} settings={settings} providers={providers} connected={connected} onSend={send} onStop={stop} onNotice={notify} />
       )}

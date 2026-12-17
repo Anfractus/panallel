@@ -24,6 +24,7 @@ import type { ProgramStatus } from '@diptych/client/terminal/core.js';
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import type { Tone } from '../shared/api.js';
 import { ChatBridge } from './chat.js';
+import { FilesHub } from './files.js';
 import * as check from './checks.js';
 import { TerminalHub } from './terminals.js';
 
@@ -88,6 +89,7 @@ const chat = new ChatBridge(
 );
 
 let hub: TerminalHub | null = null;
+let files: FilesHub | null = null;
 
 function notice(text: string, tone: Tone): void {
   send('notice', { text, tone });
@@ -154,6 +156,11 @@ function terminals(): TerminalHub {
   return hub;
 }
 
+function fileViews(): FilesHub {
+  files ??= new FilesHub((machine) => terminals().link(machine), (state) => send('files:state', state));
+  return files;
+}
+
 function registerRequests(): void {
   handle('chat:call', (method, params) => chat.call(method, params));
 
@@ -167,6 +174,12 @@ function registerRequests(): void {
   listen('term:detach', () => terminals().detach());
   handle('term:kill', (ref) => terminals().kill(check.termRef(ref)));
   handle('term:resume', (ref, shell) => terminals().resume(check.termRef(ref), shell === true));
+
+  handle('files:open', (kind, machine, where, select) => fileViews().open(check.filesKind(kind), check.machine(machine), check.optionalPath(where), check.optionalPath(select)));
+  handle('files:select', (path) => fileViews().select(check.filePath(path)));
+  handle('files:toggle', (path) => fileViews().toggle(check.filePath(path)));
+  handle('files:act', (action) => fileViews().act(check.filesAction(action)));
+  listen('files:close', () => files?.close());
 
   listen('open-link', (url) => {
     const link = check.webLink(url);
@@ -232,10 +245,14 @@ function createWindow(): void {
   });
   win.once('ready-to-show', () => win?.show());
   // A page loaded again starts with nothing on screen.
-  win.webContents.on('did-start-loading', () => hub?.detach());
+  win.webContents.on('did-start-loading', () => {
+    hub?.detach();
+    files?.close();
+  });
   win.on('closed', () => {
     win = null;
     hub?.detach();
+    files?.close();
   });
   // Developer tools while developing only.
   if (!app.isPackaged) {
@@ -275,6 +292,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on('will-quit', () => {
     // Terminals keep running in diptych-core and replies in the service.
+    files?.close();
     hub?.close();
     chat.dispose();
   });

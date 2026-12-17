@@ -39,6 +39,18 @@ export const CHANGE_MARK: Record<ChangeKind, string> = {
 };
 
 /** The tree of an empty repository, to compare with before the first commit. */
+/** What happened to a file, in words. */
+export const CHANGE_WORD: Record<ChangeKind, string> = {
+  modified: 'changed',
+  added: 'new',
+  deleted: 'deleted',
+  renamed: 'renamed',
+  copied: 'copied',
+  untracked: 'new, not added to git',
+  conflict: 'in conflict',
+  typechange: 'changed type',
+};
+
 export const EMPTY_TREE = {
   sha1: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
   sha256: '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321',

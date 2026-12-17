@@ -76,12 +76,18 @@ export class TerminalHub {
     if (Date.now() - this.machinesRead >= MACHINES_AGAIN_MS) void this.loadMachines();
   }
 
-  /** Starts a terminal: in the home folder here, or in the home folder of a machine. */
-  async create(machine: string | undefined, size: { cols: number; rows: number }): Promise<TermRef> {
+  /** The link to a machine's diptych-core (undefined for this computer), reading the list of machines if it is new. */
+  async link(machine: string | undefined): Promise<CoreLink> {
     if (!this.core) throw new Error(coreMissingMessage(this.env));
     if (machine && !this.links.has(machine)) await this.loadMachines();
     const link = this.links.get(machine ?? '');
     if (!link) throw new Error(`There is no machine named ${machine}. Add one with: diptych-core machine add user@host`);
+    return link;
+  }
+
+  /** Starts a terminal: in the home folder here, or in the home folder of a machine. */
+  async create(machine: string | undefined, size: { cols: number; rows: number }): Promise<TermRef> {
+    const link = await this.link(machine);
     try {
       if (machine && !link.open) this.on.notice(`Connecting to ${machine}…`, 'info');
       const ch = await link.connect(true);

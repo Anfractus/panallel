@@ -2,9 +2,9 @@
 // makes it safe to show at all is in @diptych/client.
 import chalk from 'chalk';
 import stringWidth from 'string-width';
-import { safeText, splitLines } from '@diptych/client/files/text.js';
+import { formatSize, safeText, splitLines } from '@diptych/client/files/text.js';
 
-export { safeText, splitLines };
+export { formatSize, safeText, splitLines };
 
 const TAB_WIDTH = 4;
 
@@ -68,14 +68,3 @@ export function numberedLines(lines: string[], from: number, count: number, widt
   });
 }
 
-export function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ['KB', 'MB', 'GB', 'TB'];
-  let n = bytes / 1024;
-  let u = 0;
-  while (n >= 1024 && u < units.length - 1) {
-    n /= 1024;
-    u++;
-  }
-  return `${n < 10 ? n.toFixed(1) : Math.round(n)} ${units[u]}`;
-}

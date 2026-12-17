@@ -32,7 +32,7 @@ import { ACTIVITY_MARK, WAITING_MARK, activityOf, cleanText, commandText, descri
 import { useFiles } from './files/useFiles.js';
 import { cut, cutStart, formatSize, numberedLines, safeText } from './files/text.js';
 import { parentPath, relativePath } from '@diptych/client/files/tree.js';
-import { CHANGE_MARK, lineDigits, splitRows, unifiedRows, type Change } from '@diptych/client/files/git.js';
+import { CHANGE_MARK, CHANGE_WORD, lineDigits, splitRows, unifiedRows, type Change } from '@diptych/client/files/git.js';
 import { sideBySideLines, unifiedLines } from './files/diff.js';
 
 type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'confirm' | 'login' | 'terminal' | 'files';
@@ -80,16 +80,6 @@ function folderPath(machine: string | undefined, where?: string): string {
   return home ? nodePath.join(os.homedir(), rest ?? '') : nodePath.resolve(process.cwd(), where);
 }
 
-const KIND_WORD: Record<Change['kind'], string> = {
-  modified: 'changed',
-  added: 'new',
-  deleted: 'deleted',
-  renamed: 'renamed',
-  copied: 'copied',
-  untracked: 'new, not added to git',
-  conflict: 'in conflict',
-  typechange: 'changed type',
-};
 
 const KIND_COLOR: Record<Change['kind'], (s: string) => string> = {
   modified: chalk.yellow,
@@ -865,7 +855,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         return;
       }
       if (inp === 'r') return b.refresh();
-      if (inp === 'd') return openChanges(b.machine, b.root, b.selected);
+      // The repository of the selected entry, which may be further down the tree.
+      if (inp === 'd') return openChanges(b.machine, b.selectedFolder(), b.selected);
     }
 
     if (key.escape) {
@@ -1214,7 +1205,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     const bodyH = filesBodyH - 1;
     const scroll = Math.min(d?.scroll ?? 0, Math.max(0, drawn - 1));
     if (showDiff && c) {
-      const facts: string[] = [KIND_WORD[c.kind]];
+      const facts: string[] = [CHANGE_WORD[c.kind]];
       if (c.added !== undefined && (c.added || c.removed)) facts.push(`${chalk.green(`+${c.added}`)} ${chalk.red(`−${c.removed}`)}`);
       if (d?.truncated) facts.push('only the start shown');
       if (drawn > bodyH) facts.push(`${scroll + 1}–${Math.min(scroll + bodyH, drawn)} of ${drawn}`);

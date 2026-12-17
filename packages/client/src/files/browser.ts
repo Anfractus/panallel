@@ -137,6 +137,16 @@ export class FileBrowser {
     return this.entryRows().find((r) => r.path === this.selected);
   }
 
+  /**
+   * The folder the selection is about: the selected folder, or the one the selected file is in.
+   * Changes open there, so a repository further down the tree is found from it.
+   */
+  selectedFolder(): string {
+    const row = this.selectedRow();
+    if (!row) return this.root;
+    return row.folder ? row.path : (parentPath(row.path, this.sep) ?? this.root);
+  }
+
   select(path: string): void {
     if (this.selected === path) return;
     this.selected = path;
