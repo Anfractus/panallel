@@ -274,3 +274,33 @@ export function ToneIcon({ tone }: { tone: 'info' | 'ok' | 'warn' | 'error' }) {
     </svg>
   );
 }
+
+export const HomeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2.75 7.1 8 2.75l5.25 4.35v5.4c0 .69-.56 1.25-1.25 1.25H4c-.69 0-1.25-.56-1.25-1.25z" />
+    <path d="M6.5 13.75V10.5h3v3.25" />
+  </Icon>
+);
+
+/** A pen nib, for designing. */
+export const DesignIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8 2.25 12.25 8.25 10 12h-4L3.75 8.25z" />
+    <path d="M8 2.25V7.4M6 14.25h4" />
+    <circle cx="8" cy="8.6" r="1.2" />
+  </Icon>
+);
+
+/** A puzzle piece, for what can be added to Diptych. */
+export const ExtensionsIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 4.75h2.75a1.5 1.5 0 0 1 3 0h2.75v2.5a1.5 1.5 0 0 1 0 3V13H3z" />
+  </Icon>
+);
+
+export const GearIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M6.81 3.56 7.13 1.81h1.74l.32 1.75A4.6 4.6 0 0 1 10.3 4.02l1.46-1.01 1.23 1.23-1.01 1.46a4.6 4.6 0 0 1 .46 1.11l1.75.32v1.74l-1.75.32a4.6 4.6 0 0 1-.46 1.11l1.01 1.46-1.23 1.23-1.46-1.01a4.6 4.6 0 0 1-1.11.46l-.32 1.75H7.13l-.32-1.75a4.6 4.6 0 0 1-1.11-.46l-1.46 1.01-1.23-1.23 1.01-1.46a4.6 4.6 0 0 1-.46-1.11l-1.75-.32V7.13l1.75-.32a4.6 4.6 0 0 1 .46-1.11L3.01 4.24l1.23-1.23 1.46 1.01a4.6 4.6 0 0 1 1.11-.46z" />
+    <circle cx="8" cy="8" r="2" />
+  </Icon>
+);

@@ -1,4 +1,4 @@
-// Terminals on every machine, then chats; the theme and the settings at the foot.
+// The chosen section's list: the chats, or the terminals on every machine; the theme at the foot.
 import { useState } from 'react';
 import { WAITING_MARK, activityOf, cleanText, describeActivity } from '@diptych/client/terminal/activity.js';
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
@@ -6,13 +6,12 @@ import { terminalName } from '@diptych/client/terminal/names.js';
 import type { ChatSummary } from '@diptych/protocol/types.js';
 import type { CoreAbsent, FilesKind, InstallProgress, TermGroup } from '../shared/api.js';
 import { api } from './api.js';
-import { ChangesIcon, CloseIcon, FolderIcon, HelpIcon, MoonIcon, NewChatIcon, PlusIcon, SettingsIcon } from './icons.js';
+import { ChangesIcon, CloseIcon, FolderIcon, MoonIcon, NewChatIcon, PlusIcon } from './icons.js';
 import type { Theme } from './theme.js';
 
-/** Where Help leads. */
-const HELP_URL = 'https://github.com/Anfractus/diptych#readme';
-
 interface Props {
+  /** Which list it shows. */
+  activity: 'chat' | 'terminal';
   groups: TermGroup[];
   /** Why there are no terminals, when diptych-core is not installed. */
   coreMissing: CoreAbsent | null;
@@ -40,7 +39,7 @@ export interface CoreSetup {
   error?: string;
 }
 
-const mod = () => (api.platform === 'darwin' ? '⌘' : 'Ctrl+');
+export const mod = () => (api.platform === 'darwin' ? '⌘' : 'Ctrl+');
 
 /** Terminals need diptych-core: offer to install it, or say why not. */
 function CoreSetupNote({ absent, setup, onInstall }: { absent: CoreAbsent; setup: CoreSetup; onInstall: () => void }) {
@@ -88,7 +87,7 @@ function CoreSetupNote({ absent, setup, onInstall }: { absent: CoreAbsent; setup
 }
 
 /** A terminal's state as a colored dot, like a project's color. */
-function TermDot({ t }: { t: Term }) {
+export function TermDot({ t }: { t: Term }) {
   if (t.waiting) {
     return (
       <span className="mark waiting" title="Waiting to run again">
@@ -113,107 +112,109 @@ export function Sidebar(p: Props) {
   const many = p.groups.some((g) => g.machine);
   const dark = p.theme === 'dark';
   return (
-    <aside className="side">
-      <button type="button" className="item new-chat" onClick={p.onNewChat} title={`New chat (${mod()}N)`}>
-        <NewChatIcon />
-        <span className="item-text">New chat</span>
-        <kbd>{mod()}N</kbd>
-      </button>
+    <aside className="side" aria-label={p.activity === 'chat' ? 'Chats' : 'Terminals'}>
+      {p.activity === 'chat' ? (
+        <button type="button" className="item new-chat" onClick={p.onNewChat} title={`New chat (${mod()}N)`}>
+          <NewChatIcon />
+          <span className="item-text">New chat</span>
+          <kbd>{mod()}N</kbd>
+        </button>
+      ) : (
+        <button type="button" className="item new-chat" disabled={Boolean(p.coreMissing)} onClick={() => p.onNewTerm(undefined)} title="A new terminal on this computer">
+          <PlusIcon />
+          <span className="item-text">New terminal</span>
+        </button>
+      )}
       <div className="side-scroll">
-        {p.coreMissing ? (
-          <CoreSetupNote absent={p.coreMissing} setup={p.coreSetup} onInstall={p.onInstallCore} />
+        {p.activity === 'terminal' ? (
+          p.coreMissing ? (
+            <CoreSetupNote absent={p.coreMissing} setup={p.coreSetup} onInstall={p.onInstallCore} />
+          ) : (
+            p.groups.map((g) => {
+              const head = groupTitle(g, many);
+              return (
+                <section className="group" key={g.machine ?? ''}>
+                  <h2 className="group-head">
+                    <span className="group-label">{head.label}</span>
+                    {head.note ? (
+                      <span className={`group-note${head.bad ? ' bad' : ''}`} title={g.error ? cleanText(g.error) : undefined}>
+                        {head.note}
+                      </span>
+                    ) : null}
+                    <button type="button" className="icon push" onClick={() => p.onOpenFiles('tree', g.machine)} title={g.machine ? `Files on ${g.machine}` : 'Files in your home folder'} aria-label="Files">
+                      <FolderIcon size={14} />
+                    </button>
+                    <button type="button" className="icon" onClick={() => p.onNewTerm(g.machine)} title={g.machine ? `New terminal on ${g.machine}` : 'New terminal'} aria-label="New terminal">
+                      <PlusIcon size={14} />
+                    </button>
+                  </h2>
+                  <ul>
+                    {g.terminals.map((t) => {
+                      const active = p.shownTerm?.id === t.id && p.shownTerm.machine === g.machine;
+                      return (
+                        <li key={t.id}>
+                          <button type="button" className={`item${active ? ' active' : ''}`} onClick={() => p.onOpenTerm(g.machine ? { machine: g.machine, id: t.id } : { id: t.id })}>
+                            <TermDot t={t} />
+                            <span className="item-text">{cleanText(terminalName(t))}</span>
+                            {t.status === 'exited' && !t.waiting ? <span className="item-note">ended</span> : null}
+                          </button>
+                          {t.cwd ? (
+                            <span className="item-actions">
+                              <button type="button" onClick={() => p.onOpenFiles('tree', g.machine, t.cwd)} title="Files in its folder" aria-label="Files">
+                                <FolderIcon size={14} />
+                              </button>
+                              <button type="button" onClick={() => p.onOpenFiles('changes', g.machine, t.cwd)} title="What changed in its folder" aria-label="Changes">
+                                <ChangesIcon size={14} />
+                              </button>
+                            </span>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                    {g.terminals.length === 0 && g.state !== 'connecting' && g.state !== 'unreachable' ? <li className="side-note">No terminals yet.</li> : null}
+                  </ul>
+                </section>
+              );
+            })
+          )
         ) : (
-          p.groups.map((g) => {
-            const head = groupTitle(g, many);
-            return (
-              <section className="group" key={g.machine ?? ''}>
-                <h2 className="group-head">
-                  <span className="group-label">{head.label}</span>
-                  {head.note ? (
-                    <span className={`group-note${head.bad ? ' bad' : ''}`} title={g.error ? cleanText(g.error) : undefined}>
-                      {head.note}
-                    </span>
-                  ) : null}
-                  <button type="button" className="icon push" onClick={() => p.onOpenFiles('tree', g.machine)} title={g.machine ? `Files on ${g.machine}` : 'Files in your home folder'} aria-label="Files">
-                    <FolderIcon size={14} />
+          <section className="group">
+            <h2 className="group-head">
+              <span className="group-label">Chats</span>
+            </h2>
+            <ul>
+              {p.chats.map((c) => (
+                <li key={c.id} onMouseLeave={() => deleting === c.id && setDeleting(null)}>
+                  <button type="button" className={`item chat-item${p.currentChatId === c.id ? ' active' : ''}`} onClick={() => p.onOpenChat(c.id)}>
+                    <span className="item-text">{c.title}</span>
+                    {p.busyChats.has(c.id) ? <span className="dot state-working" title="Writing a reply" /> : null}
                   </button>
-                  <button type="button" className="icon" onClick={() => p.onNewTerm(g.machine)} title={g.machine ? `New terminal on ${g.machine}` : 'New terminal'} aria-label="New terminal">
-                    <PlusIcon size={14} />
+                  <button
+                    type="button"
+                    className={`item-delete${deleting === c.id ? ' sure' : ''}`}
+                    onClick={() => {
+                      if (deleting === c.id) {
+                        setDeleting(null);
+                        p.onDeleteChat(c.id);
+                      } else setDeleting(c.id);
+                    }}
+                    title="Delete chat"
+                    aria-label="Delete chat"
+                  >
+                    {deleting === c.id ? 'Delete?' : <CloseIcon size={13} />}
                   </button>
-                </h2>
-                <ul>
-                  {g.terminals.map((t) => {
-                    const active = p.shownTerm?.id === t.id && p.shownTerm.machine === g.machine;
-                    return (
-                      <li key={t.id}>
-                        <button type="button" className={`item${active ? ' active' : ''}`} onClick={() => p.onOpenTerm(g.machine ? { machine: g.machine, id: t.id } : { id: t.id })}>
-                          <TermDot t={t} />
-                          <span className="item-text">{cleanText(terminalName(t))}</span>
-                          {t.status === 'exited' && !t.waiting ? <span className="item-note">ended</span> : null}
-                        </button>
-                        {t.cwd ? (
-                          <span className="item-actions">
-                            <button type="button" onClick={() => p.onOpenFiles('tree', g.machine, t.cwd)} title="Files in its folder" aria-label="Files">
-                              <FolderIcon size={14} />
-                            </button>
-                            <button type="button" onClick={() => p.onOpenFiles('changes', g.machine, t.cwd)} title="What changed in its folder" aria-label="Changes">
-                              <ChangesIcon size={14} />
-                            </button>
-                          </span>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                  {g.terminals.length === 0 && g.state !== 'connecting' && g.state !== 'unreachable' ? <li className="side-note">No terminals yet.</li> : null}
-                </ul>
-              </section>
-            );
-          })
+                </li>
+              ))}
+              {p.chats.length === 0 ? <li className="side-note">Your chats will be here.</li> : null}
+            </ul>
+          </section>
         )}
-        <section className="group">
-          <h2 className="group-head">
-            <span className="group-label">Chats</span>
-          </h2>
-          <ul>
-            {p.chats.map((c) => (
-              <li key={c.id} onMouseLeave={() => deleting === c.id && setDeleting(null)}>
-                <button type="button" className={`item chat-item${p.currentChatId === c.id ? ' active' : ''}`} onClick={() => p.onOpenChat(c.id)}>
-                  <span className="item-text">{c.title}</span>
-                  {p.busyChats.has(c.id) ? <span className="dot state-working" title="Writing a reply" /> : null}
-                </button>
-                <button
-                  type="button"
-                  className={`item-delete${deleting === c.id ? ' sure' : ''}`}
-                  onClick={() => {
-                    if (deleting === c.id) {
-                      setDeleting(null);
-                      p.onDeleteChat(c.id);
-                    } else setDeleting(c.id);
-                  }}
-                  title="Delete chat"
-                  aria-label="Delete chat"
-                >
-                  {deleting === c.id ? 'Delete?' : <CloseIcon size={13} />}
-                </button>
-              </li>
-            ))}
-            {p.chats.length === 0 ? <li className="side-note">Your chats will be here.</li> : null}
-          </ul>
-        </section>
       </div>
       <div className="side-foot">
         <div className="theme-row">
           <MoonIcon />
           <span id="dark-mode-label">Dark Mode</span>
           <button type="button" role="switch" aria-checked={dark} aria-labelledby="dark-mode-label" className="switch" onClick={() => p.onTheme(dark ? 'light' : 'dark')} />
-        </div>
-        <div className="foot-buttons">
-          <button type="button" className="secondary settings-button" onClick={() => api.openSettings()} title={`Keys, sign-in and preferences (${mod()},)`}>
-            <SettingsIcon size={15} /> Settings
-          </button>
-          <button type="button" className="secondary" onClick={() => api.openLink(HELP_URL)} title="Diptych's guide, in your browser">
-            <HelpIcon size={15} /> Help
-          </button>
         </div>
       </div>
     </aside>

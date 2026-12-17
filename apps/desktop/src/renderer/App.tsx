@@ -7,9 +7,11 @@ import type { TermRef } from '@diptych/client/terminal/link.js';
 import type { Chat, ChatSummary, ProviderStatus, Settings } from '@diptych/protocol/types.js';
 import type { CoreAbsent, FilesAction, FilesKind, FilesState, SettingsShown, TermGroup, Tone } from '../shared/api.js';
 import { api } from './api.js';
+import { ActivityBar, type Activity } from './ActivityBar.js';
 import { ChangesPane } from './ChangesPane.js';
 import { ChatView } from './ChatView.js';
 import { FilesPane } from './FilesPane.js';
+import { Home, NoTerminal } from './Home.js';
 import { Logo, PanelIcon, ToneIcon } from './icons.js';
 import { applyDelta, draftChat, withChat } from './chats.js';
 import { Sidebar, type CoreSetup } from './Sidebar.js';
@@ -17,9 +19,12 @@ import { TerminalView } from './TerminalView.js';
 import { BarSlot } from './titlebar.js';
 import { useSidebarHidden, useTheme } from './theme.js';
 
-type MainView = { kind: 'chat' } | { kind: 'terminal'; ref: TermRef };
-/** The file view goes back to where it was opened from. */
+/** A section's page; the terminal section's shows the terminal open in it, if one is. */
+type MainView = { kind: 'home' } | { kind: 'chat' } | { kind: 'terminal'; ref: TermRef | null };
+/** The file view goes back to where it was opened from. It belongs to the terminal section. */
 type View = MainView | { kind: 'files'; back: MainView };
+
+const activityOf = (v: View): Activity => (v.kind === 'files' ? 'terminal' : v.kind);
 /** The file view, with the last preview or diff kept, since those are sent only when they change. */
 interface FilesShown {
   state: FilesState;
@@ -65,7 +70,9 @@ export function App() {
   const [coreSetup, setCoreSetup] = useState<CoreSetup>({ busy: false });
   const coreMissingRef = useRef(coreMissing);
   coreMissingRef.current = coreMissing;
-  const [view, setView] = useState<View>({ kind: 'chat' });
+  const [view, setView] = useState<View>({ kind: 'home' });
+  // The terminal last shown, for coming back to the terminal section.
+  const lastTerm = useRef<TermRef | null>(null);
   const [files, setFiles] = useState<FilesShown | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
   // Where the settings sit over this page, while they are open.
@@ -345,6 +352,25 @@ export function App() {
 
   const shownTerm = view.kind === 'terminal' ? view.ref : null;
   const shownInfo = shownTerm ? groups.find((g) => g.machine === shownTerm.machine)?.terminals.find((t) => t.id === shownTerm.id) : undefined;
+  if (shownTerm) lastTerm.current = shownTerm;
+  const activity = activityOf(view);
+  const sideShown = activity !== 'home' && !sideHidden;
+
+  /** A section from the strip on the left; the open one again shows or hides its list. */
+  const pick = (a: Activity) => {
+    if (a === activity && a !== 'home') {
+      setSideHidden(!sideHidden);
+      return;
+    }
+    if (a !== 'home') setSideHidden(false);
+    if (a === 'home') setView({ kind: 'home' });
+    else if (a === 'chat') setView({ kind: 'chat' });
+    else {
+      const last = lastTerm.current;
+      const known = last && groups.some((g) => g.machine === last.machine && g.terminals.some((t) => t.id === last.id));
+      setView({ kind: 'terminal', ref: known ? last : null });
+    }
+  };
 
   if (boot.kind !== 'ready' || !settings) {
     return (
@@ -371,44 +397,50 @@ export function App() {
   }
 
   return (
-    <div className={`app${sideHidden ? ' side-hidden' : ''}`}>
+    <div className={`app${sideShown ? '' : ' side-hidden'}`}>
       <header className="titlebar">
         <div className="tb-side">
-          {sideHidden ? (
-            <button type="button" className="icon side-show" onClick={() => setSideHidden(false)} title="Show the sidebar" aria-label="Show the sidebar">
-              <PanelIcon />
-            </button>
-          ) : (
+          <span className="tb-logo">
+            <Logo />
+          </span>
+          {sideShown ? (
             <>
-              <Logo />
               <span className="brand-name">Diptych</span>
               <button type="button" className="icon side-toggle" onClick={() => setSideHidden(true)} title="Hide the sidebar" aria-label="Hide the sidebar">
                 <PanelIcon />
               </button>
             </>
-          )}
+          ) : activity !== 'home' ? (
+            <button type="button" className="icon side-show" onClick={() => setSideHidden(false)} title="Show the sidebar" aria-label="Show the sidebar">
+              <PanelIcon />
+            </button>
+          ) : null}
         </div>
         <div className="tb-main" ref={setBarSlot} />
       </header>
+      <ActivityBar activity={activity} onPick={pick} />
       <BarSlot.Provider value={barSlot}>
-        <Sidebar
-          groups={groups}
-          coreMissing={coreMissing}
-          coreSetup={coreSetup}
-          onInstallCore={() => void installCore()}
-          chats={chats}
-          busyChats={busyChats}
-          shownTerm={shownTerm}
-          currentChatId={view.kind === 'chat' ? current.id : null}
-          theme={theme}
-          onTheme={setTheme}
-          onNewChat={newChat}
-          onOpenChat={openChat}
-          onDeleteChat={deleteChat}
-          onNewTerm={(m) => void newTerm(m)}
-          onOpenTerm={(ref) => setView({ kind: 'terminal', ref })}
-          onOpenFiles={(kind, machine, where) => void openFiles(kind, machine, where)}
-        />
+        {sideShown ? (
+          <Sidebar
+            activity={activity === 'chat' ? 'chat' : 'terminal'}
+            groups={groups}
+            coreMissing={coreMissing}
+            coreSetup={coreSetup}
+            onInstallCore={() => void installCore()}
+            chats={chats}
+            busyChats={busyChats}
+            shownTerm={shownTerm}
+            currentChatId={view.kind === 'chat' ? current.id : null}
+            theme={theme}
+            onTheme={setTheme}
+            onNewChat={newChat}
+            onOpenChat={openChat}
+            onDeleteChat={deleteChat}
+            onNewTerm={(m) => void newTerm(m)}
+            onOpenTerm={(ref) => setView({ kind: 'terminal', ref })}
+            onOpenFiles={(kind, machine, where) => void openFiles(kind, machine, where)}
+          />
+        ) : null}
         {view.kind === 'files' && files ? (
           files.state.kind === 'tree' ? (
             <FilesPane state={files.state} preview={files.preview} onAct={filesAct} onSelect={filesSelect} onToggle={filesToggle} onClose={closeFiles} />
@@ -421,8 +453,24 @@ export function App() {
             info={shownInfo}
             theme={theme}
             onNotice={notify}
-            onClosed={() => setView({ kind: 'chat' })}
+            onClosed={() => setView({ kind: 'terminal', ref: null })}
             onOpenFiles={(kind) => void openFiles(kind, shownTerm.machine, shownInfo?.cwd)}
+          />
+        ) : view.kind === 'terminal' ? (
+          <NoTerminal coreMissing={coreMissing} onNewTerm={() => void newTerm(undefined)} />
+        ) : view.kind === 'home' ? (
+          <Home
+            settings={settings}
+            chats={chats}
+            busyChats={busyChats}
+            groups={groups}
+            coreMissing={coreMissing}
+            onPick={pick}
+            onNewChat={newChat}
+            onOpenChat={openChat}
+            onNewTerm={() => void newTerm(undefined)}
+            onOpenTerm={(ref) => setView({ kind: 'terminal', ref })}
+            onOpenFiles={() => void openFiles('tree', undefined)}
           />
         ) : (
           <ChatView chat={current} streamingIndex={streamingIndex} settings={settings} providers={providers} connected={connected} onSend={send} onStop={stop} onNotice={notify} />
