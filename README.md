@@ -9,7 +9,7 @@ Diptych is built by [Anfractus](https://github.com/Anfractus).
 ## Why Diptych
 
 - **Replies keep going.** Close the window in the middle of a long answer and Diptych finishes it anyway. Open Diptych again and the full reply is waiting. You can also start a new chat while another reply is still being written.
-- **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Programs in it keep running after you close Diptych, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer, and browse their files and see what changed without leaving Diptych.
+- **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Terminals run in diptych-core, our terminal engine written in Rust, so programs in them keep running after you close Diptych, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer, and browse their files and see what changed without leaving Diptych.
 - **Every model, one window.** DeepSeek, ChatGPT and the OpenAI API side by side. Press `ctrl+p` and pick another model mid-conversation.
 - **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed.
 - **Know what you spend.** Every pay-as-you-go reply shows its token count and cost, plus a running total for the chat. DeepSeek's peak and off-peak prices are applied automatically, and you can show costs in your own currency too.
@@ -67,7 +67,7 @@ Type `/key openai`, paste a key from [platform.openai.com](https://platform.open
 
 ## Terminals
 
-Diptych can open real shell terminals next to your chats. Terminals are run by [diptych-core](https://github.com/Anfractus/diptych-core), a small program that keeps them alive in the background: close Diptych, even close your terminal window, and your builds, servers and agents keep running.
+Diptych can open real shell terminals next to your chats. Terminals are run by [diptych-core](https://github.com/Anfractus/diptych-core), a small program written in Rust that keeps them alive in the background: close Diptych, even close your terminal window, and your builds, servers and agents keep running.
 
 Install diptych-core with one line. On Windows, in PowerShell:
 
