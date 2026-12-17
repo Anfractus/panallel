@@ -699,11 +699,23 @@ export interface AttachHandlers {
 export class Attachment extends Connection {
   info!: TerminalInfo;
 
-  static async open(target: CoreTarget, id: string, size: { cols: number; rows: number }, handlers: AttachHandlers): Promise<Attachment> {
+  /**
+   * `history`: lines of scrollback to have drawn above the screen first, at most.
+   * A diptych-core without the `history` feature sends the screen alone.
+   */
+  static async open(
+    target: CoreTarget,
+    id: string,
+    size: { cols: number; rows: number },
+    handlers: AttachHandlers,
+    opts: { history?: number } = {},
+  ): Promise<Attachment> {
     const att = new Attachment(target, true);
+    const params: Record<string, unknown> = { id, cols: size.cols, rows: size.rows };
+    if (opts.history) params.history = opts.history;
     try {
       await att.hello();
-      att.info = await att.requestThenFrames<TerminalInfo>('terminal.attach', { id, cols: size.cols, rows: size.rows }, (kind, payload) => {
+      att.info = await att.requestThenFrames<TerminalInfo>('terminal.attach', params, (kind, payload) => {
         if (kind === Frame.data) handlers.onData(payload);
         else if (kind === Frame.exit) {
           let code: number | null = null;

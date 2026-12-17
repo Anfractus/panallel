@@ -8,7 +8,7 @@ import { Terminal } from '@xterm/xterm';
 import { ACTIVITY_MARK, activityOf, cleanText, commandText, describeActivity } from '@diptych/client/terminal/activity.js';
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import { terminalName } from '@diptych/client/terminal/names.js';
-import type { FilesKind } from '../shared/api.js';
+import { HISTORY_LINES, type FilesKind } from '../shared/api.js';
 import { api } from './api.js';
 import { ChangesIcon, FolderIcon } from './icons.js';
 
@@ -78,7 +78,7 @@ export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles }:
       fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace',
       fontSize: 13,
       lineHeight: 1.15,
-      scrollback: 5000,
+      scrollback: HISTORY_LINES,
       theme: THEME,
       macOptionIsMeta: true,
     });

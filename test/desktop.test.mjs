@@ -12,7 +12,7 @@ import { ChatBridge } from '../apps/desktop/dist/main/chat.js';
 import * as check from '../apps/desktop/dist/main/checks.js';
 import { FilesHub, folderLabel, folderPath } from '../apps/desktop/dist/main/files.js';
 import { TerminalHub } from '../apps/desktop/dist/main/terminals.js';
-import { FILES_ACTIONS } from '../apps/desktop/dist/shared/api.js';
+import { FILES_ACTIONS, HISTORY_LINES } from '../apps/desktop/dist/shared/api.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MOCK = { file: process.execPath, args: [path.join(here, 'mock-core.mjs')] };
@@ -145,6 +145,8 @@ test('The hub starts, shows, types into, resizes and closes terminals', async ()
   assert.equal(shown.state, 'running');
   assert.equal(shown.info.id, ref.id);
   await until(() => r.text(1).includes('mock$'), 'the prompt');
+  // The window keeps what the program wrote before it was shown.
+  assert.ok(r.text(1).includes(`earlier output (history ${HISTORY_LINES})`));
   hub.input('hello\r', false);
   await until(() => r.text(1).includes('you typed: hello'), 'the echo');
   hub.resize({ cols: 50, rows: 12 });

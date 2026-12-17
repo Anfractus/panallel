@@ -90,6 +90,12 @@ after(async () => {
   await sleep(200);
   for (const child of children) if (child.exitCode === null) child.kill();
   await mock.close();
+  // The service may still be letting go of its files.
+  try {
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  } catch {
+    // harmless leftover in the temp folder
+  }
 });
 
 test('Service: starts on demand and proves itself with the token', async () => {

@@ -5,7 +5,7 @@ import os from 'node:os';
 import { activityOf, needsAttention } from '@diptych/client/terminal/activity.js';
 import { Attachment, CoreErrorCode, coreMissingMessage, findCore, type CoreCommand, type CoreError, type ProgramStatus } from '@diptych/client/terminal/core.js';
 import { CoreLink, listMachines, type Term, type TermRef } from '@diptych/client/terminal/link.js';
-import type { AttachResult, TermEvent, TermGroup, Tone } from '../shared/api.js';
+import { HISTORY_LINES, type AttachResult, type TermEvent, type TermGroup, type Tone } from '../shared/api.js';
 
 export interface HubHandlers {
   list: (groups: TermGroup[]) => void;
@@ -108,17 +108,24 @@ export class TerminalHub {
     this.shown = shown;
     const listed = link.terminals.find((t) => t.id === ref.id);
     if (listed?.waiting) return { state: 'waiting', info: listed };
-    const att = await Attachment.open(link.target(), ref.id, size, {
-      onData: (data) => {
-        if (this.shown === shown) this.queue(data);
+    const att = await Attachment.open(
+      link.target(),
+      ref.id,
+      size,
+      {
+        onData: (data) => {
+          if (this.shown === shown) this.queue(data);
+        },
+        onExit: (exitCode) => {
+          if (this.shown !== shown) return;
+          shown.ended = true;
+          this.flush();
+          this.on.term({ kind: 'exit', seq, exitCode });
+        },
       },
-      onExit: (exitCode) => {
-        if (this.shown !== shown) return;
-        shown.ended = true;
-        this.flush();
-        this.on.term({ kind: 'exit', seq, exitCode });
-      },
-    });
+      // What the program wrote before comes too, so the window can scroll back through it.
+      { history: HISTORY_LINES },
+    );
     if (this.shown !== shown) {
       att.detach();
       throw new Error('Another terminal was opened.');

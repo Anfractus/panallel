@@ -9,6 +9,9 @@ import type { Change } from '@diptych/client/files/git.js';
 import type { Row, Sep } from '@diptych/client/files/tree.js';
 
 /** Chat service methods the window may call. Keys, sign-in and stopping the service are not among them. */
+/** Lines of a terminal's history the window keeps, and asks diptych-core for when it shows one. */
+export const HISTORY_LINES = 10_000;
+
 export const CHAT_METHODS = ['state.get', 'chat.list', 'chat.get', 'chat.send', 'chat.stop', 'chat.delete', 'settings.set', 'models.list'] as const;
 export type ChatMethod = (typeof CHAT_METHODS)[number];
 

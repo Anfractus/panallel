@@ -146,7 +146,9 @@ function handle(req) {
         frame(3, Buffer.from(JSON.stringify({ exit_code: t.exit_code ?? null })));
         process.exit(0);
       }
-      frame(1, Buffer.from('\x1b[2J\x1b[H\x1b[32mmock$\x1b[0m '));
+      // Lines from before, above the screen, when they are asked for.
+      const earlier = Number.isInteger(p.history) && p.history > 0 ? `earlier output (history ${p.history})\r\n` : '';
+      frame(1, Buffer.from(`\x1b[2J\x1b[H${earlier}\x1b[32mmock$\x1b[0m `));
       return;
     }
     default:

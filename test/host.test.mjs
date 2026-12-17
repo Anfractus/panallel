@@ -18,7 +18,10 @@ before(async () => {
   pricing = await import('../packages/host/dist/core/pricing.js');
   store = await import('../packages/host/dist/core/store.js');
 });
-after(() => mock.close());
+after(async () => {
+  await mock.close();
+  fs.rmSync(process.env.DIPTYCH_HOME, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+});
 
 const req = (over = {}) => ({
   model: 'deepseek-flash',
