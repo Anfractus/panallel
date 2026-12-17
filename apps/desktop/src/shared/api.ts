@@ -131,8 +131,8 @@ export interface SettingsShown {
   y: number;
   width: number;
   height: number;
-  /** Their top corners; the bottom ones are square. */
-  radius: number;
+  /** Their corners at the top and at the bottom. */
+  radius: { top: number; bottom: number };
 }
 
 export interface DiptychApi {

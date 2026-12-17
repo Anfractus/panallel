@@ -387,8 +387,11 @@ function devTools(contents: WebContents): void {
 
 /** How large the settings are at most, and the room kept around them. */
 const SETTINGS_SIZE = { width: 1024, height: 820, side: 48, bottom: 44 };
-/** Their top corners: the close button's (8) plus the 9 px between it and the edge, as styles.css has them. */
-const SETTINGS_RADIUS = 17;
+/**
+ * Their corners, as styles.css has them: at the top the close button's (8) plus the 9 px between it and
+ * the edge, at the bottom the panel's (14) plus the 8 px around it.
+ */
+const SETTINGS_RADIUS = { top: 17, bottom: 22 };
 
 /** Where the settings sit: below the top row, in the middle of the window. */
 function settingsBounds(): Rectangle {
@@ -438,7 +441,7 @@ function openSettings(page?: SettingsPageId): void {
     },
   });
   settingsView = view;
-  // See-through: the page draws their corners itself, round at the top and square at the bottom.
+  // See-through: the page draws their corners itself, as they are not the same at the top and bottom.
   view.setBackgroundColor('#00000000');
   win.contentView.addChildView(view);
   placeSettings();

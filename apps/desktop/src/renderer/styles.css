@@ -138,7 +138,7 @@ body {
   user-select: none;
 }
 
-/* The main window shows through around the settings' top corners. */
+/* The main window shows through around the settings' corners. */
 body.settings-page {
   background: transparent;
 }
@@ -2192,8 +2192,10 @@ kbd {
   grid-template-rows: var(--titlebar) minmax(0, 1fr);
   height: 100%;
   border: 1px solid var(--line);
-  /* Round only at the top, around the close button, 8 px and the border away from it: its corners plus that. */
-  border-radius: calc(var(--r-ctl) + var(--gap) + 1px) calc(var(--r-ctl) + var(--gap) + 1px) 0 0;
+  /* At the top around the close button (8 px and the border away), at the bottom around the panel (8 px away): their corners plus that. */
+  --top: calc(var(--r-ctl) + var(--gap) + 1px);
+  --bottom: calc(var(--r-panel) + var(--gap));
+  border-radius: var(--top) var(--top) var(--bottom) var(--bottom);
   background: var(--canvas);
   overflow: hidden;
 }
@@ -2281,9 +2283,7 @@ kbd {
   filter: brightness(1.06);
 }
 
-/* Round only at the top, like the settings around it. */
 .set-view {
-  border-radius: var(--r-panel) var(--r-panel) 0 0;
   user-select: text;
 }
 
