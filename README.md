@@ -209,9 +209,9 @@ The project is a set of packages:
 |---|---|
 | `packages/protocol` | The messages the service and the apps exchange, plus shared types |
 | `packages/host` | The background chat service: models, keys, sign-in and chat history |
-| `packages/client` | How the apps reach the chat service and diptych-core: terminals, files and changes |
+| `packages/client` | How the apps reach the chat service and diptych-core: terminals, files and changes, and finding the math in a reply |
 | `packages/tui` | The `diptych` terminal app |
-| `apps/desktop` | The desktop app, an early preview with chats, terminals, files and changes in one window, and your keys and sign-ins in Settings |
+| `apps/desktop` | The desktop app, an early preview with chats (math in replies is typeset), terminals, files and changes in one window, and your keys and sign-ins in Settings |
 
 The tests never call the real APIs, and talk to a stand-in for diptych-core. To also test against the real one, point `DIPTYCH_CORE` at it:
 

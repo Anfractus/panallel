@@ -133,7 +133,9 @@ export async function startMock({ port = 0, delayMs = 15 } = {}) {
         }
       }
       const answer = `Hello! **${body.model}** here.\n\nYou asked: _${last.slice(0, 40)}_\n\n\`\`\`ts\nconst greet = (name: string) => \`Hello, \${name}\`;\nconsole.log(greet('world'));\n\`\`\`\n\n- Point one\n- Point two`;
-      for (const part of answer.match(/[\s\S]{1,12}/g)) {
+      // Asked for a formula, the reply has math the way models write it.
+      const math = /formula/i.test(last) ? '\n\nA power series:\n\n\\[ \\sum_{n=0}^{+\\infty} a_n x^n \\]\n\nwhere \\(a_n\\) are numbers and $x$ is real; it costs $5 and $10.' : '';
+      for (const part of (answer + math).match(/[\s\S]{1,12}/g)) {
         send(chunk({ content: part }));
         await wait(delayMs);
       }
