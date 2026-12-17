@@ -1,6 +1,7 @@
-// The desktop app's main process: one window, and everything that needs Node
-// (the chat service, diptych-core) stays here. The window's page runs
-// sandboxed, without Node, and may only send the requests in checks.ts.
+// The desktop app's main process: the main window, a settings window, and
+// everything that needs Node (the chat service, diptych-core). Both pages run
+// sandboxed, without Node, and may only send the requests in checks.ts; keys
+// and sign-in are taken only from the settings window.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +24,7 @@ import { terminalName } from '@diptych/client/terminal/names.js';
 import type { ProgramStatus } from '@diptych/client/terminal/core.js';
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import type { Tone } from '../shared/api.js';
+import { Accounts } from './accounts.js';
 import { ChatBridge } from './chat.js';
 import { FilesHub } from './files.js';
 import * as check from './checks.js';
@@ -31,6 +33,8 @@ import { TerminalHub } from './terminals.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PAGE_DIR = path.join(here, '..', 'renderer');
 const PRELOAD = path.join(here, '..', 'preload', 'preload.cjs');
+const SETTINGS_PRELOAD = path.join(here, '..', 'preload', 'settings.cjs');
+const SETTINGS_PAGE = 'settings.html';
 const SCHEME = 'app';
 const ORIGIN = `${SCHEME}://diptych`;
 const TESTING = process.env.DIPTYCH_DESKTOP_TEST === '1';
@@ -74,19 +78,66 @@ app.enableSandbox();
 app.setAppUserModelId('dev.anfractus.diptych');
 
 let win: BrowserWindow | null = null;
+let settingsWin: BrowserWindow | null = null;
 let lastAlert = 0;
 
 function send(channel: string, payload: unknown): void {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
 
+/**
+ * Web links open in the browser, never in the app. Automated checks of an
+ * unpackaged app keep them instead, so a check can follow a sign-in page
+ * without a real browser opening.
+ */
+const KEEP_LINKS = TESTING && !app.isPackaged;
+const keptLinks: string[] = [];
+if (KEEP_LINKS) (globalThis as { diptychOpenedLinks?: string[] }).diptychOpenedLinks = keptLinks;
+function openExternal(url: unknown): void {
+  const link = check.webLink(url);
+  if (!link) return;
+  if (KEEP_LINKS) keptLinks.push(link);
+  else void shell.openExternal(link);
+}
+
 const chat = new ChatBridge(
   { client: 'desktop', version: app.getVersion() },
   {
-    event: (e) => send('chat:event', e),
-    status: (s) => send('chat:status', s),
+    event: (e) => {
+      send('chat:event', e);
+      if (e.event === 'providers.updated' || e.event === 'settings.updated') pushAccounts();
+    },
+    status: (s) => {
+      send('chat:status', s);
+      if (s === 'lost') accounts.lost();
+    },
+    login: (r) => accounts.loginFinished(r),
   },
 );
+
+const accounts = new Accounts((method, params) => chat.request(method, params), {
+  openUrl: openExternal,
+  changed: () => pushAccounts(),
+  warnings: (list) => {
+    for (const w of list) notice(w, 'error');
+  },
+});
+
+/** The settings window hears of changes to keys, sign-in and settings, gathered into one update. */
+let pushQueued = false;
+function pushAccounts(): void {
+  if (pushQueued || !settingsWin || settingsWin.isDestroyed()) return;
+  pushQueued = true;
+  queueMicrotask(() => {
+    pushQueued = false;
+    accounts.state().then(
+      (state) => {
+        if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('settings:changed', state);
+      },
+      () => undefined,
+    );
+  });
+}
 
 let hub: TerminalHub | null = null;
 let files: FilesHub | null = null;
@@ -115,17 +166,29 @@ function onActivity(t: Term, status: ProgramStatus, shown: boolean): void {
   n.show();
 }
 
-/** Requests come only from the app's own page, in its main frame. */
-function trusted(e: IpcMainInvokeEvent | IpcMainEvent): boolean {
+type Sender = IpcMainInvokeEvent | IpcMainEvent;
+
+/** Whether a request comes from `page` of the app, shown in `w`, in its main frame. */
+function fromPage(e: Sender, w: BrowserWindow | null, page: string): boolean {
   const frame = e.senderFrame;
-  if (!frame || frame !== e.sender.mainFrame || !win || e.sender !== win.webContents) return false;
-  return frame.url.startsWith(`${ORIGIN}/`) || (DEV_URL !== undefined && frame.url.startsWith(`${DEV_URL}/`));
+  if (!frame || frame !== e.sender.mainFrame || !w || w.isDestroyed() || e.sender !== w.webContents) return false;
+  return frame.url.startsWith(`${ORIGIN}/${page}`) || (DEV_URL !== undefined && frame.url.startsWith(`${DEV_URL}/${page}`));
+}
+
+/** Requests come only from the app's own page, in its main frame. */
+function trusted(e: Sender): boolean {
+  return fromPage(e, win, '');
+}
+
+/** Keys and sign-in are taken only from the settings window. */
+function fromSettings(e: Sender): boolean {
+  return fromPage(e, settingsWin, SETTINGS_PAGE);
 }
 
 /** A request that wants an answer. Errors go back as text; the window shows them. */
-function handle(channel: string, fn: (...args: unknown[]) => unknown): void {
+function handle(channel: string, fn: (...args: unknown[]) => unknown, allowed: (e: Sender) => boolean = trusted): void {
   ipcMain.handle(channel, async (e, ...args: unknown[]) => {
-    if (!trusted(e)) return { ok: false, message: 'Not allowed.' };
+    if (!allowed(e)) return { ok: false, message: 'Not allowed.' };
     try {
       return { ok: true, value: await fn(...args) };
     } catch (err) {
@@ -135,9 +198,9 @@ function handle(channel: string, fn: (...args: unknown[]) => unknown): void {
 }
 
 /** A request that wants no answer. */
-function listen(channel: string, fn: (...args: unknown[]) => void): void {
+function listen(channel: string, fn: (...args: unknown[]) => void, allowed: (e: Sender) => boolean = trusted): void {
   ipcMain.on(channel, (e, ...args: unknown[]) => {
-    if (!trusted(e)) return;
+    if (!allowed(e)) return;
     try {
       fn(...args);
     } catch {
@@ -181,11 +244,18 @@ function registerRequests(): void {
   handle('files:act', (action) => fileViews().act(check.filesAction(action)));
   listen('files:close', () => files?.close());
 
-  listen('open-link', (url) => {
-    const link = check.webLink(url);
-    if (link) void shell.openExternal(link);
-  });
+  listen('open-link', (url) => openExternal(url));
   listen('copy', (value) => clipboard.writeText(check.text(value)));
+  listen('settings:open', () => openSettings());
+
+  // The settings window, and nothing else.
+  handle('settings:state', () => accounts.state(), fromSettings);
+  handle('settings:key', (provider, key) => accounts.setKey(check.keyProvider(provider), check.apiKey(key)), fromSettings);
+  handle('settings:sign-in', () => accounts.signIn(), fromSettings);
+  handle('settings:cancel-sign-in', () => accounts.cancelSignIn(), fromSettings);
+  handle('settings:sign-out', () => accounts.signOut(), fromSettings);
+  handle('settings:save', (patch) => accounts.save(check.preferencesPatch(patch)), fromSettings);
+  listen('settings:open-link', (url) => openExternal(url), fromSettings);
 }
 
 /** Serves the page's own files, and nothing outside their folder. */
@@ -218,10 +288,54 @@ function guardContents(contents: WebContents): void {
   });
   contents.on('will-attach-webview', (e) => e.preventDefault());
   contents.setWindowOpenHandler(({ url }) => {
-    const link = check.webLink(url);
-    if (link) void shell.openExternal(link);
+    openExternal(url);
     return { action: 'deny' };
   });
+}
+
+/** Developer tools while developing only. */
+function devTools(w: BrowserWindow): void {
+  if (app.isPackaged) return;
+  w.webContents.on('before-input-event', (e, input) => {
+    if (input.type === 'keyDown' && input.key === 'F12') {
+      w.webContents.toggleDevTools();
+      e.preventDefault();
+    }
+  });
+}
+
+/** Keys, sign-in and preferences, in a window of their own. */
+function openSettings(): void {
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    if (settingsWin.isMinimized()) settingsWin.restore();
+    settingsWin.focus();
+    return;
+  }
+  const w = new BrowserWindow({
+    width: 640,
+    height: 720,
+    minWidth: 480,
+    minHeight: 420,
+    title: 'Settings',
+    backgroundColor: '#15161a',
+    show: false,
+    parent: win && !win.isDestroyed() ? win : undefined,
+    webPreferences: {
+      preload: SETTINGS_PRELOAD,
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      spellcheck: false,
+    },
+  });
+  settingsWin = w;
+  w.once('ready-to-show', () => w.show());
+  w.on('closed', () => {
+    if (settingsWin === w) settingsWin = null;
+  });
+  devTools(w);
+  void w.loadURL(DEV_URL ? `${DEV_URL}/${SETTINGS_PAGE}` : `${ORIGIN}/${SETTINGS_PAGE}`);
 }
 
 function createWindow(): void {
@@ -254,15 +368,7 @@ function createWindow(): void {
     hub?.detach();
     files?.close();
   });
-  // Developer tools while developing only.
-  if (!app.isPackaged) {
-    win.webContents.on('before-input-event', (e, input) => {
-      if (input.type === 'keyDown' && input.key === 'F12') {
-        win?.webContents.toggleDevTools();
-        e.preventDefault();
-      }
-    });
-  }
+  devTools(win);
   void win.loadURL(DEV_URL ? `${DEV_URL}/` : `${ORIGIN}/index.html`);
 }
 

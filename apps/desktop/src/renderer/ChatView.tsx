@@ -60,6 +60,8 @@ function Message({ m, live, settings }: { m: ChatMessage; live: boolean; setting
 interface PickerGroup {
   provider: ProviderId;
   hint?: string;
+  /** Not set up: the settings window is where that happens. */
+  setup?: boolean;
   models: ModelInfo[];
 }
 
@@ -102,7 +104,7 @@ function ModelPicker({ settings, providers, onNotice }: Pick<Props, 'settings' |
       for (const id of PROVIDER_ORDER) {
         const meta = PROVIDERS[id];
         if (!providers.find((p) => p.id === id)?.configured) {
-          out.push({ provider: id, hint: `Not set up. In the terminal app: ${meta.setupCmd}`, models: [] });
+          out.push({ provider: id, hint: meta.keyUrl ? 'Not set up yet. Add a key in Settings.' : 'Not set up yet. Sign in from Settings.', setup: true, models: [] });
           continue;
         }
         try {
@@ -158,7 +160,23 @@ function ModelPicker({ settings, providers, onNotice }: Pick<Props, 'settings' |
           {groups?.map((g) => (
             <div key={g.provider} className="menu-group">
               <div className="menu-head">{PROVIDERS[g.provider].label}</div>
-              {g.hint ? <div className="menu-note">{g.hint}</div> : null}
+              {g.hint ? (
+                <div className="menu-note">
+                  {g.hint}
+                  {g.setup ? (
+                    <button
+                      type="button"
+                      className="menu-link"
+                      onClick={() => {
+                        setOpen(false);
+                        api.openSettings();
+                      }}
+                    >
+                      Open Settings
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
               {g.models.map((m) => {
                 const current = m.provider === settings.provider && m.id === settings.model;
                 return (
@@ -232,8 +250,13 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
               <p>
                 {configured
                   ? `${PROVIDERS[settings.provider].label} answers with ${settings.model}. Pick another model at the top.`
-                  : `${PROVIDERS[settings.provider].label} is not set up yet. In the terminal app, type ${PROVIDERS[settings.provider].setupCmd}.`}
+                  : `${PROVIDERS[settings.provider].label} is not set up yet. ${PROVIDERS[settings.provider].keyUrl ? 'Add its key in Settings' : 'Sign in from Settings'} to start.`}
               </p>
+              {configured ? null : (
+                <button type="button" className="primary" onClick={() => api.openSettings()}>
+                  Open Settings
+                </button>
+              )}
             </div>
           ) : (
             chat.messages.map((m, i) => <Message key={i} m={m} live={i === streamingIndex} settings={settings} />)

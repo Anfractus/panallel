@@ -256,13 +256,17 @@ export function App() {
     [notify],
   );
 
-  // Ctrl+N (⌘N on macOS) starts a chat. A terminal with the keys keeps them.
+  // Ctrl+N (⌘N on macOS) starts a chat, Ctrl+, opens the settings. A terminal with the keys keeps them.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = api.platform === 'darwin' ? e.metaKey : e.ctrlKey;
-      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
+      if (!mod || e.shiftKey || e.altKey) return;
+      if (e.key.toLowerCase() === 'n') {
         e.preventDefault();
         newChat();
+      } else if (e.key === ',') {
+        e.preventDefault();
+        api.openSettings();
       }
     };
     window.addEventListener('keydown', onKey);

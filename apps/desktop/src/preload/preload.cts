@@ -54,6 +54,7 @@ const api: DiptychApi = {
   onNotice: (fn) => listen('notice', fn),
   openLink: (url) => ipcRenderer.send('open-link', url),
   copy: (text) => ipcRenderer.send('copy', text),
+  openSettings: () => ipcRenderer.send('settings:open'),
 };
 
 contextBridge.exposeInMainWorld('diptych', api);

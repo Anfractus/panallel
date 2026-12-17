@@ -2,7 +2,7 @@
 // The window shows text from chats, terminals and other machines; if a page
 // ever ran something it should not, it still could only ask for these.
 import type { TermRef } from '@diptych/client/terminal/link.js';
-import { CHAT_METHODS, FILES_ACTIONS, type ChatMethod, type FilesAction, type FilesKind } from '../shared/api.js';
+import { CHAT_METHODS, FILES_ACTIONS, type ChatMethod, type FilesAction, type FilesKind, type KeyProvider, type PreferencesPatch } from '../shared/api.js';
 
 /** The same rule diptych-core has for machine names. */
 const MACHINE = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -81,4 +81,46 @@ export function webLink(v: unknown): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+// ---------- The settings window ----------
+
+export function keyProvider(v: unknown): KeyProvider {
+  if (v === 'deepseek' || v === 'openai') return v;
+  throw new BadRequest('Bad provider.');
+}
+
+/** A key as typed or pasted: one line, no spaces. Nothing here shows it, logs it or puts it in a message. */
+export function apiKey(v: unknown): string {
+  if (typeof v !== 'string') throw new BadRequest('Bad key.');
+  const key = v.trim();
+  if (!key) throw new BadRequest('Enter a key first.');
+  if (key.length > 1000 || /[\s\x00-\x1f\x7f]/.test(key)) throw new BadRequest('That does not look like a key: a key is one line, without spaces.');
+  return key;
+}
+
+/** The preferences the settings window may change. */
+export function preferencesPatch(v: unknown): PreferencesPatch {
+  const out: PreferencesPatch = {};
+  for (const [k, val] of Object.entries(plainObject(v))) {
+    if (k === 'systemPrompt') {
+      if (typeof val !== 'string' || val.length > 100_000) throw new BadRequest('The system prompt is too long.');
+      out.systemPrompt = val;
+    } else if (k === 'effort') {
+      if (val !== 'low' && val !== 'high' && val !== 'max') throw new BadRequest('Bad request.');
+      out.effort = val;
+    } else if (k === 'currency') {
+      if (val === null) {
+        out.currency = null;
+        continue;
+      }
+      const c = plainObject(val);
+      const code = typeof c.code === 'string' ? c.code.trim().toUpperCase() : '';
+      if (!/^[A-Z]{3}$/.test(code) || typeof c.rate !== 'number' || !Number.isFinite(c.rate) || c.rate <= 0 || c.rate > 1e9) {
+        throw new BadRequest('A currency needs a three-letter code and a rate above zero.');
+      }
+      out.currency = { code, rate: c.rate };
+    } else throw new BadRequest('Bad request.');
+  }
+  return out;
 }

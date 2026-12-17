@@ -2,16 +2,17 @@
 // window has no Node: it reaches the chat service and diptych-core only
 // through this, and the main process checks every request.
 import type { Events, Methods } from '@diptych/protocol/rpc.js';
+import type { ProviderStatus, Settings, SettingsPatch } from '@diptych/protocol/types.js';
 import type { LinkState, Term, TermRef } from '@diptych/client/terminal/link.js';
 import type { Preview } from '@diptych/client/files/browser.js';
 import type { DiffView } from '@diptych/client/files/changes.js';
 import type { Change } from '@diptych/client/files/git.js';
 import type { Row, Sep } from '@diptych/client/files/tree.js';
 
-/** Chat service methods the window may call. Keys, sign-in and stopping the service are not among them. */
 /** Lines of a terminal's history the window keeps, and asks diptych-core for when it shows one. */
 export const HISTORY_LINES = 10_000;
 
+/** Chat service methods the window may call. Keys, sign-in and stopping the service are not among them. */
 export const CHAT_METHODS = ['state.get', 'chat.list', 'chat.get', 'chat.send', 'chat.stop', 'chat.delete', 'settings.set', 'models.list'] as const;
 export type ChatMethod = (typeof CHAT_METHODS)[number];
 
@@ -138,4 +139,44 @@ export interface DiptychApi {
   /** Opens a web link in the browser. */
   openLink(url: string): void;
   copy(text: string): void;
+  /** Opens the settings window, where keys and sign-in live. */
+  openSettings(): void;
+}
+
+/** Providers set up with a key. */
+export type KeyProvider = 'deepseek' | 'openai';
+
+/** What the settings window may change besides keys and sign-in. */
+export type PreferencesPatch = Pick<SettingsPatch, 'systemPrompt' | 'effort' | 'currency'>;
+
+export interface AccountsState {
+  providers: ProviderStatus[];
+  settings: Settings;
+  /** A ChatGPT sign-in is waiting for the browser. */
+  signingIn: boolean;
+}
+
+/** How a sign-in ended. */
+export interface SignInResult {
+  ok: boolean;
+  /** What to tell the user. */
+  message: string;
+}
+
+/**
+ * The settings window's own way to the main process, separate from the main
+ * window's: keys and sign-in are reachable only from here, a page that shows
+ * nothing from chats, terminals or other machines.
+ */
+export interface SettingsApi {
+  platform: string;
+  state(): Promise<AccountsState>;
+  onState(fn: (state: AccountsState) => void): () => void;
+  /** Saves a key. It goes to the service once and is never sent back. Answers with what to tell the user. */
+  setKey(provider: KeyProvider, key: string): Promise<string>;
+  signIn(): Promise<SignInResult>;
+  cancelSignIn(): Promise<void>;
+  signOut(): Promise<string>;
+  save(patch: PreferencesPatch): Promise<Settings>;
+  openLink(url: string): void;
 }

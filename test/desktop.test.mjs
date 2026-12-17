@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CoreChannel } from '../packages/client/dist/terminal/core.js';
+import { Accounts } from '../apps/desktop/dist/main/accounts.js';
 import { ChatBridge } from '../apps/desktop/dist/main/chat.js';
 import * as check from '../apps/desktop/dist/main/checks.js';
 import { FilesHub, folderLabel, folderPath } from '../apps/desktop/dist/main/files.js';
@@ -115,6 +116,106 @@ test('The chat bridge refuses other requests before reaching the service', async
   await assert.rejects(bridge.call('service.stop', {}), /may not ask/);
   await assert.rejects(bridge.call('state.get', ['x']), /Bad request/);
   bridge.dispose();
+});
+
+test('Keys and preferences from the settings window are checked', () => {
+  for (const p of ['deepseek', 'openai']) assert.equal(check.keyProvider(p), p);
+  for (const p of ['chatgpt', '', null, 1, '__proto__']) assert.throws(() => check.keyProvider(p), check.BadRequest);
+  assert.equal(check.apiKey('  sk-abc123  '), 'sk-abc123');
+  const secret = 'sk-very-secret-value';
+  // A pasted key often ends with a new line.
+  assert.equal(check.apiKey(`${secret}\r\n`), secret);
+  for (const bad of ['', '   ', `${secret} more`, `${secret}\nmore`, `sk\u0000x`, 'k'.repeat(1001), 5, null]) {
+    assert.throws(
+      () => check.apiKey(bad),
+      (err) => err instanceof check.BadRequest && !err.message.includes(secret),
+    );
+  }
+  assert.deepEqual(check.preferencesPatch({ systemPrompt: 'Be brief.', effort: 'max' }), { systemPrompt: 'Be brief.', effort: 'max' });
+  assert.deepEqual(check.preferencesPatch({ currency: { code: ' eur', rate: 0.92 } }), { currency: { code: 'EUR', rate: 0.92 } });
+  assert.deepEqual(check.preferencesPatch({ currency: null }), { currency: null });
+  // Only these: the model and provider are chosen in the main window.
+  for (const bad of [{ provider: 'chatgpt' }, { effort: 'huge' }, { currency: { code: 'EURO', rate: 1 } }, { currency: { code: 'EUR', rate: -1 } }, { systemPrompt: 3 }, []]) {
+    assert.throws(() => check.preferencesPatch(bad), check.BadRequest);
+  }
+});
+
+test('Keys and sign-in pick the provider to use, as the terminal app does', async () => {
+  const calls = [];
+  const state = {
+    settings: { provider: 'chatgpt', model: 'gpt-x', thinking: true, effort: 'high', systemPrompt: '' },
+    providers: [
+      { id: 'deepseek', configured: false },
+      { id: 'chatgpt', configured: false },
+      { id: 'openai', configured: false },
+    ],
+    warnings: ['Your settings file was damaged.'],
+  };
+  const answers = {
+    'state.get': () => ({ ...state, chats: [], streaming: [], warnings: state.warnings.splice(0) }),
+    'keys.set': (p) => state.providers.map((x) => (x.id === p.provider ? { ...x, configured: true } : x)),
+    'settings.set': (p) => Object.assign(state.settings, p.patch),
+    'login.start': () => ({ url: 'https://auth.example.com/authorize?x=1' }),
+    'login.cancel': () => ({}),
+    'models.list': () => [{ id: 'gpt-first' }, { id: 'gpt-second' }],
+    logout: () => ({ revoked: false }),
+  };
+  const opened = [];
+  const warnings = [];
+  let changes = 0;
+  const accounts = new Accounts(
+    async (method, params) => {
+      calls.push(method);
+      return answers[method](params);
+    },
+    { openUrl: (u) => opened.push(u), changed: () => changes++, warnings: (w) => warnings.push(...w) },
+  );
+
+  // Warnings go to the main window, once.
+  const first = await accounts.state();
+  assert.equal(first.signingIn, false);
+  assert.deepEqual(warnings, ['Your settings file was damaged.']);
+  await accounts.state();
+  assert.equal(warnings.length, 1);
+
+  // A first DeepSeek key is used right away when the chosen provider is not set up.
+  assert.match(await accounts.setKey('deepseek', 'sk-1'), /DeepSeek key saved/);
+  assert.deepEqual([state.settings.provider, state.settings.model], ['deepseek', 'deepseek-flash']);
+  assert.match(await accounts.setKey('openai', 'sk-2'), /OpenAI key saved/);
+  assert.equal(state.settings.provider, 'deepseek');
+
+  // Signing in opens the page, waits for the service, then uses ChatGPT.
+  const signing = accounts.signIn();
+  await until(() => opened.length === 1, 'the sign-in page');
+  assert.equal(opened[0], 'https://auth.example.com/authorize?x=1');
+  assert.equal((await accounts.state()).signingIn, true);
+  await assert.rejects(accounts.signIn(), /already waiting/);
+  accounts.loginFinished({ ok: true, email: 'me@example.com', planUsage: true });
+  assert.deepEqual(await signing, { ok: true, message: 'Connected to ChatGPT as me@example.com. Plan usage is on.' });
+  assert.deepEqual([state.settings.provider, state.settings.model], ['chatgpt', 'gpt-first']);
+  assert.equal((await accounts.state()).signingIn, false);
+  assert.ok(changes >= 2);
+
+  // A sign-in without plan usage, one the service lost, and one cancelled.
+  const noPlan = accounts.signIn();
+  await until(() => opened.length === 2, 'the second sign-in page');
+  accounts.loginFinished({ ok: true, planUsage: false });
+  assert.equal((await noPlan).ok, false);
+  const lost = accounts.signIn();
+  await until(() => opened.length === 3, 'the third sign-in page');
+  accounts.lost();
+  assert.match((await lost).message, /Lost the connection/);
+  const cancelled = accounts.signIn();
+  await until(() => opened.length === 4, 'the fourth sign-in page');
+  await accounts.cancelSignIn();
+  assert.ok(calls.includes('login.cancel'));
+  accounts.loginFinished({ ok: false, message: 'Sign-in was cancelled.' });
+  assert.deepEqual(await cancelled, { ok: false, message: 'Sign-in was cancelled.' });
+
+  // Signing out goes back to DeepSeek, and says when OpenAI did not confirm it.
+  state.settings.provider = 'chatgpt';
+  assert.match(await accounts.signOut(), /did not confirm/);
+  assert.equal(state.settings.provider, 'deepseek');
 });
 
 test('Without diptych-core, the hub says how to get it', async () => {

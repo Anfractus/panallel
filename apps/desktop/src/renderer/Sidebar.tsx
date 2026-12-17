@@ -5,7 +5,8 @@ import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import { terminalName } from '@diptych/client/terminal/names.js';
 import type { ChatSummary } from '@diptych/protocol/types.js';
 import type { FilesKind, TermGroup } from '../shared/api.js';
-import { ChangesIcon, FolderIcon } from './icons.js';
+import { api } from './api.js';
+import { ChangesIcon, FolderIcon, GearIcon } from './icons.js';
 
 interface Props {
   groups: TermGroup[];
@@ -136,6 +137,11 @@ export function Sidebar(p: Props) {
             {p.chats.length === 0 ? <li className="side-note">Your chats will be here.</li> : null}
           </ul>
         </section>
+      </div>
+      <div className="side-foot">
+        <button type="button" onClick={() => api.openSettings()} title="Keys, sign-in and preferences">
+          <GearIcon /> Settings <kbd>{api.platform === 'darwin' ? '⌘,' : 'Ctrl+,'}</kbd>
+        </button>
       </div>
     </aside>
   );

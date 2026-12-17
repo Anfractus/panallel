@@ -10,6 +10,8 @@ export interface ProviderMeta {
   setupCmd: string;
   /** Where to get the key or what the sign-in needs. */
   setupWhere: string;
+  /** The page where keys are made, for providers set up with one. */
+  keyUrl?: string;
 }
 
 export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
@@ -20,6 +22,7 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
     supportsThinking: true,
     setupCmd: '/key deepseek',
     setupWhere: 'key: platform.deepseek.com/api_keys',
+    keyUrl: 'https://platform.deepseek.com/api_keys',
   },
   chatgpt: {
     id: 'chatgpt',
@@ -36,6 +39,7 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
     supportsThinking: false,
     setupCmd: '/key openai',
     setupWhere: 'key: platform.openai.com/api-keys',
+    keyUrl: 'https://platform.openai.com/api-keys',
   },
 };
 
