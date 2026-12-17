@@ -390,17 +390,20 @@ function devTools(contents: WebContents): void {
 }
 
 /** How large the settings are at most, and the room kept around them. */
-const SETTINGS_SIZE = { width: 1024, height: 820, side: 48, bottom: 44 };
-/** The panel's corners (14) plus the 8 px around it, as styles.css has them. */
-const SETTINGS_RADIUS = 22;
+const SETTINGS_SIZE = { width: 1024, side: 48 };
+/** The close button's corners (8) plus the 9 px between it and the edge, as styles.css has them. */
+const SETTINGS_RADIUS = 17;
 
-/** Where the settings sit: below the top row, in the middle of the window. */
+/**
+ * Where the settings sit: in the middle of the window, from below the top row down to its bottom.
+ * They run past the bottom by their corner radius, where the window cuts them off, so only their top
+ * corners are round; the page leaves that part empty.
+ */
 function settingsBounds(): Rectangle {
   const [w, h] = win && !win.isDestroyed() ? win.getContentSize() : [0, 0];
   const width = Math.max(0, Math.min(SETTINGS_SIZE.width, w - 2 * SETTINGS_SIZE.side));
-  const room = Math.max(0, h - TITLEBAR_HEIGHT - SETTINGS_SIZE.bottom);
-  const height = Math.min(SETTINGS_SIZE.height, room);
-  return { x: Math.round((w - width) / 2), y: TITLEBAR_HEIGHT + Math.round((room - height) / 2), width, height };
+  const height = Math.max(0, h - TITLEBAR_HEIGHT) + SETTINGS_RADIUS;
+  return { x: Math.round((w - width) / 2), y: TITLEBAR_HEIGHT, width, height };
 }
 
 /** Tells the main window's page where the settings are, or that they are closed, so it can dim itself. */

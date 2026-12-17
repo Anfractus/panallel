@@ -2150,6 +2150,7 @@ kbd {
   position: fixed;
   inset: 0;
   z-index: 100;
+  overflow: hidden;
   background: var(--scrim);
   -webkit-app-region: no-drag;
   animation: fade-in 0.12s ease-out;
@@ -2184,10 +2185,13 @@ kbd {
   display: grid;
   grid-template-columns: 224px minmax(0, 1fr);
   grid-template-rows: var(--titlebar) minmax(0, 1fr);
-  height: 100%;
+  /* Around the close button, 8 px and the border away from it: its corners plus that. */
+  --corner: calc(var(--r-ctl) + var(--gap) + 1px);
+  /* The settings run past the bottom of the window by their corners (main.ts): only the top ones show. */
+  height: calc(100% - var(--corner));
   border: 1px solid var(--line);
-  /* Around the panel, 8 px away from it: its corners plus that. */
-  border-radius: calc(var(--r-panel) + var(--gap));
+  border-bottom: 0;
+  border-radius: var(--corner) var(--corner) 0 0;
   background: var(--canvas);
   overflow: hidden;
 }
@@ -2275,7 +2279,11 @@ kbd {
   filter: brightness(1.06);
 }
 
+/* Down to the bottom of the window, round only at the top. */
 .set-view {
+  margin-bottom: 0;
+  border-bottom: 0;
+  border-radius: var(--r-panel) var(--r-panel) 0 0;
   user-select: text;
 }
 
