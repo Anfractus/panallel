@@ -53,26 +53,26 @@ const DARK = {
 
 const LIGHT = {
   background: '#ffffff',
-  foreground: '#1f1f23',
-  cursor: '#1f1f23',
+  foreground: '#191919',
+  cursor: '#191919',
   cursorAccent: '#ffffff',
   selectionBackground: '#cfe0fd',
-  black: '#1f1f23',
+  black: '#191919',
   red: '#cf2e36',
   green: '#15803d',
   yellow: '#9a6a00',
   blue: '#1f63d6',
   magenta: '#9a3fc9',
   cyan: '#0b7d8c',
-  white: '#74747e',
-  brightBlack: '#5b5b66',
+  white: '#737373',
+  brightBlack: '#5c5c5c',
   brightRed: '#e5484d',
   brightGreen: '#1f9a4f',
   brightYellow: '#b07d05',
   brightBlue: '#2f7bf6',
   brightMagenta: '#b05bdc',
   brightCyan: '#1597a8',
-  brightWhite: '#9a9aa4',
+  brightWhite: '#9a9a9a',
 };
 
 /** Colors for the theme; on a light page, faint colors a program picks are darkened enough to read. */

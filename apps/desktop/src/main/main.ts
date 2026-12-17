@@ -176,7 +176,7 @@ function onActivity(t: Term, status: ProgramStatus, shown: boolean): void {
 
 /** The canvas and its ink in each theme, as styles.css has them. */
 const WINDOW_COLORS: Record<WindowTheme, { color: string; symbolColor: string }> = {
-  light: { color: '#f5f5f6', symbolColor: '#3f3f46' },
+  light: { color: '#fafafa', symbolColor: '#383838' },
   dark: { color: '#1f1f1f', symbolColor: '#c2c2c2' },
 };
 
