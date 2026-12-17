@@ -1,0 +1,135 @@
+name: Desktop
+
+# Packages the desktop app for every system and checks that each package
+# starts the chat service it carries. Pushing a tag such as v0.1.0 also puts
+# the packages, their checksums and build attestations in a draft release,
+# to be looked over and published by hand.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "apps/desktop/**"
+      - "packages/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig*.json"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    paths:
+      - "apps/desktop/**"
+      - "packages/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig*.json"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+          # macOS machines are the scarcest, so one packages for Apple silicon and Intel.
+          - name: macos
+            os: macos-latest
+          - name: linux-x64
+            os: ubuntu-latest
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check that the tag names this version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version=$(node -p "require('./apps/desktop/package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "The tag $GITHUB_REF_NAME does not match version $version in apps/desktop/package.json."
+            exit 1
+          fi
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      # The packages carry their code in bundles; no package's install script is needed.
+      - run: npm ci --ignore-scripts
+      # The libraries Electron's program loads, which the check below runs.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libcups2t64 libxss1 libxtst6
+      - run: npm run desktop:dist
+      - run: node apps/desktop/scripts/check-package.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            apps/desktop/release/dist/*.exe
+            apps/desktop/release/dist/*.dmg
+            apps/desktop/release/dist/*.zip
+            apps/desktop/release/dist/*.AppImage
+            apps/desktop/release/dist/*.deb
+          if-no-files-found: error
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 30 || 7 }}
+
+  release:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write the checksums
+        working-directory: dist
+        run: |
+          sha256sum Diptych* > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/Diptych*
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          Download Diptych for your system below, and check it against SHA256SUMS.
+
+          | System | File |
+          |---|---|
+          | Windows | `Diptych-Setup-<version>-x64.exe` |
+          | macOS, Apple silicon | `Diptych-<version>-arm64.dmg` |
+          | macOS, Intel | `Diptych-<version>-x64.dmg` |
+          | Linux | `.AppImage`, or `.deb` for Debian and Ubuntu (x64 and arm64) |
+
+          The packages are not signed yet:
+
+          - **Windows** may say it protected your PC. Choose **More info**, then **Run anyway**.
+          - **macOS** says it cannot check the app. Open **System Settings > Privacy & Security** and choose **Open Anyway**.
+
+          Terminals need diptych-core. If it is not on your computer, Diptych offers to install it.
+          EOF
+          version="${GITHUB_REF_NAME#v}"
+          sed -i "s/<version>/$version/g" notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --draft \
+            --title "Diptych $version" \
+            --notes-file notes.md

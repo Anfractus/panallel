@@ -175,7 +175,9 @@ await buildApp({
     // Plain files: the main process and the service name their build by the
     // files beside them, and the service runs as a Node program of its own.
     asar: false,
-    npmRebuild: false,
+    // The bundles carry all the code: nothing to install, rebuild or copy
+    // from node_modules (left to itself, the packager copies the workspace's).
+    beforeBuild: async () => false,
     nodeGypRebuild: false,
     win: { target: ['nsis'] },
     nsis: {
@@ -186,7 +188,11 @@ await buildApp({
       artifactName: '${productName}-Setup-${version}-${arch}.${ext}',
     },
     mac: {
-      target: ['dmg', 'zip'],
+      // One Mac makes both: for Apple silicon and for Intel.
+      target: [
+        { target: 'dmg', arch: ['arm64', 'x64'] },
+        { target: 'zip', arch: ['arm64', 'x64'] },
+      ],
       category: 'public.app-category.developer-tools',
       // Signed ad hoc, with no certificate: Apple silicon runs nothing that
       // carries no signature at all, and macOS still asks before the first start.
