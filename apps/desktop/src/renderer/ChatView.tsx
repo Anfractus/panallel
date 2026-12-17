@@ -7,6 +7,7 @@ import { api } from './api.js';
 import { shortCount } from './chats.js';
 import { BulbIcon, ChatIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, Logo, SendIcon, StopIcon } from './icons.js';
 import { Markdown } from './Markdown.js';
+import { Bar } from './titlebar.js';
 
 interface Props {
   chat: Chat;
@@ -249,7 +250,7 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
 
   return (
     <main className="view chat">
-      <header className="bar">
+      <Bar>
         <div className="crumbs">
           <ChatIcon className="crumb-icon" />
           <span className="crumb">Chats</span>
@@ -257,7 +258,7 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
           <h1 className="title">{chat.messages.length ? chat.title : 'New chat'}</h1>
         </div>
         <ModelPicker settings={settings} providers={providers} onNotice={onNotice} />
-      </header>
+      </Bar>
       <div
         className="messages"
         ref={scroller}

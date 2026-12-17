@@ -15,6 +15,7 @@ import {
   protocol,
   session,
   shell,
+  type BrowserWindowConstructorOptions,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   type WebContents,
@@ -23,7 +24,7 @@ import { cleanText, describeActivity } from '@diptych/client/terminal/activity.j
 import { terminalName } from '@diptych/client/terminal/names.js';
 import type { ProgramStatus } from '@diptych/client/terminal/core.js';
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
-import type { Tone } from '../shared/api.js';
+import { TITLEBAR_HEIGHT, type Tone, type WindowTheme } from '../shared/api.js';
 import { Accounts } from './accounts.js';
 import { ChatBridge } from './chat.js';
 import { FilesHub } from './files.js';
@@ -166,6 +167,34 @@ function onActivity(t: Term, status: ProgramStatus, shown: boolean): void {
   n.show();
 }
 
+/** The canvas and its ink in each theme, as styles.css has them. */
+const WINDOW_COLORS: Record<WindowTheme, { color: string; symbolColor: string }> = {
+  light: { color: '#f5f5f6', symbolColor: '#3f3f46' },
+  dark: { color: '#0e0e10', symbolColor: '#d4d4d8' },
+};
+
+/** The theme the last page asked for; a new window starts in it. */
+let windowTheme: WindowTheme = 'light';
+
+/**
+ * The page draws the whole window, its top row too: the system's window
+ * buttons sit over the row's right end, or its left on macOS.
+ */
+function frame(): BrowserWindowConstructorOptions {
+  const colors = WINDOW_COLORS[windowTheme];
+  if (process.platform === 'darwin') return { backgroundColor: colors.color, titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 16 } };
+  return { backgroundColor: colors.color, titleBarStyle: 'hidden', titleBarOverlay: { ...colors, height: TITLEBAR_HEIGHT } };
+}
+
+/** Draws a window's buttons and background in the page's theme. */
+function paintFrame(w: BrowserWindow | null, theme: WindowTheme): void {
+  windowTheme = theme;
+  if (!w || w.isDestroyed()) return;
+  const colors = WINDOW_COLORS[theme];
+  w.setBackgroundColor(colors.color);
+  if (process.platform !== 'darwin') w.setTitleBarOverlay({ ...colors, height: TITLEBAR_HEIGHT });
+}
+
 type Sender = IpcMainInvokeEvent | IpcMainEvent;
 
 /** Whether a request comes from `page` of the app, shown in `w`, in its main frame. */
@@ -267,6 +296,7 @@ function registerRequests(): void {
   listen('open-link', (url) => openExternal(url));
   listen('copy', (value) => clipboard.writeText(check.text(value)));
   listen('settings:open', () => openSettings());
+  listen('window:theme', (theme) => paintFrame(win, check.windowTheme(theme)));
 
   // The settings window, and nothing else.
   handle('settings:state', () => accounts.state(), fromSettings);
@@ -276,6 +306,7 @@ function registerRequests(): void {
   handle('settings:sign-out', () => accounts.signOut(), fromSettings);
   handle('settings:save', (patch) => accounts.save(check.preferencesPatch(patch)), fromSettings);
   listen('settings:open-link', (url) => openExternal(url), fromSettings);
+  listen('settings:window-theme', (theme) => paintFrame(settingsWin, check.windowTheme(theme)), fromSettings);
 }
 
 /** Serves the page's own files, and nothing outside their folder. */
@@ -337,7 +368,7 @@ function openSettings(): void {
     minWidth: 480,
     minHeight: 420,
     title: 'Settings',
-    backgroundColor: '#f5f5f6',
+    ...frame(),
     show: false,
     parent: win && !win.isDestroyed() ? win : undefined,
     webPreferences: {
@@ -365,7 +396,7 @@ function createWindow(): void {
     minWidth: 760,
     minHeight: 480,
     title: 'Diptych',
-    backgroundColor: '#f5f5f6',
+    ...frame(),
     show: false,
     webPreferences: {
       preload: PRELOAD,

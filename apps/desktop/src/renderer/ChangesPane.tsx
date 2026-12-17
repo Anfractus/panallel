@@ -6,6 +6,7 @@ import { CHANGE_MARK, CHANGE_WORD, splitRows, unifiedRows, type Change, type Dif
 import type { FilesAction, FilesState } from '../shared/api.js';
 import { ChangesIcon, FolderIcon, RefreshIcon } from './icons.js';
 import { safeText, shownLine } from './show.js';
+import { Bar } from './titlebar.js';
 
 type ChangesState = Extract<FilesState, { kind: 'changes' }>;
 
@@ -188,7 +189,7 @@ export function ChangesPane({ state, diff, onAct, onSelect, onClose }: Props) {
 
   return (
     <main className="view files changes">
-      <header className="bar">
+      <Bar>
         <div className="crumbs">
           <ChangesIcon className="crumb-icon" />
           <span className="crumb">Changes</span>
@@ -201,7 +202,7 @@ export function ChangesPane({ state, diff, onAct, onSelect, onClose }: Props) {
             </span>
           </h1>
         </div>
-        <div className="bar-right">
+        <div className="bar-right keep">
           {count ? (
             <span className="status totals">
               {count} {count === 1 ? 'file' : 'files'}
@@ -227,7 +228,7 @@ export function ChangesPane({ state, diff, onAct, onSelect, onClose }: Props) {
             Close
           </button>
         </div>
-      </header>
+      </Bar>
       <div className="files-split">
         <div
           className="list"

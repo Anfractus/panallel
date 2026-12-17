@@ -349,27 +349,30 @@ export function SettingsPage() {
 
   return (
     <div className="settings-page">
-      <div className="settings-column">
-        <header className="settings-head">
-          <Logo size={26} />
-          <div>
-            <h1>Settings</h1>
-            <p className="section-text">Keys, sign-ins and how your chats work.</p>
-          </div>
-        </header>
-        {error ? <p className="set-note error">{error}</p> : null}
-        {!state && !error ? <p className="muted">Loading…</p> : null}
-        {state ? (
-          <>
-            <h2>Accounts</h2>
-            <p className="section-text">Keys and sign-ins stay on this computer, with the Diptych service. A saved key is never shown again.</p>
-            <KeyAccount provider="deepseek" status={status('deepseek')} blurb="Pay as you go." />
-            <ChatGptAccount status={status('chatgpt')} signingIn={state.signingIn} />
-            <KeyAccount provider="openai" status={status('openai')} blurb="Pay as you go, with an API key." />
-            <h2>Chats</h2>
-            <Preferences state={state} />
-          </>
-        ) : null}
+      <div className="window-drag" />
+      <div className="settings-scroll">
+        <div className="settings-column">
+          <header className="settings-head">
+            <Logo size={26} />
+            <div>
+              <h1>Settings</h1>
+              <p className="section-text">Keys, sign-ins and how your chats work.</p>
+            </div>
+          </header>
+          {error ? <p className="set-note error">{error}</p> : null}
+          {!state && !error ? <p className="muted">Loading…</p> : null}
+          {state ? (
+            <>
+              <h2>Accounts</h2>
+              <p className="section-text">Keys and sign-ins stay on this computer, with the Diptych service. A saved key is never shown again.</p>
+              <KeyAccount provider="deepseek" status={status('deepseek')} blurb="Pay as you go." />
+              <ChatGptAccount status={status('chatgpt')} signingIn={state.signingIn} />
+              <KeyAccount provider="openai" status={status('openai')} blurb="Pay as you go, with an API key." />
+              <h2>Chats</h2>
+              <Preferences state={state} />
+            </>
+          ) : null}
+        </div>
       </div>
     </div>
   );

@@ -113,6 +113,12 @@ test('Only web links open in the browser', () => {
   }
 });
 
+test('The window may ask only for the light or the dark window buttons', () => {
+  assert.equal(check.windowTheme('light'), 'light');
+  assert.equal(check.windowTheme('dark'), 'dark');
+  for (const t of ['#ff0000', 'Dark', '', null, undefined, {}, ['dark']]) assert.throws(() => check.windowTheme(t), check.BadRequest, String(t));
+});
+
 test('The chat bridge refuses other requests before reaching the service', async () => {
   const bridge = new ChatBridge({ client: 'desktop-test', version: '0' }, { event() {}, status() {} });
   await assert.rejects(bridge.call('keys.set', { provider: 'deepseek', apiKey: 'x' }), /may not ask/);

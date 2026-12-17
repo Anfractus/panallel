@@ -7,6 +7,7 @@ import { relativePath, type Row } from '@diptych/client/files/tree.js';
 import type { FilesAction, FilesState } from '../shared/api.js';
 import { ChangesIcon, ChevronRightIcon, FolderIcon, RefreshIcon, UpIcon } from './icons.js';
 import { safeText, shownLine } from './show.js';
+import { Bar } from './titlebar.js';
 
 type TreeState = Extract<FilesState, { kind: 'tree' }>;
 
@@ -100,7 +101,7 @@ export function FilesPane({ state, preview, onAct, onSelect, onToggle, onClose }
 
   return (
     <main className="view files">
-      <header className="bar">
+      <Bar>
         <div className="crumbs">
           <FolderIcon className="crumb-icon" />
           <span className="crumb">Files</span>
@@ -112,7 +113,7 @@ export function FilesPane({ state, preview, onAct, onSelect, onToggle, onClose }
             </span>
           </h1>
         </div>
-        <div className="bar-right">
+        <div className="bar-right keep">
           {!state.watching ? <span className="status warn">Not watching for changes</span> : null}
           <button type="button" className="icon-btn" onClick={() => onAct('parent')} disabled={!state.parent} title="Up a folder (Backspace)" aria-label="Up a folder">
             <UpIcon />
@@ -127,7 +128,7 @@ export function FilesPane({ state, preview, onAct, onSelect, onToggle, onClose }
             Close
           </button>
         </div>
-      </header>
+      </Bar>
       <div className="files-split">
         <div
           className="list tree"

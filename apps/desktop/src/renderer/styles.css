@@ -48,6 +48,8 @@
   --r-tiny: 4px;
   --side-width: 248px;
   --gap: 8px;
+  /* The window's top row; the main process sizes the system's buttons to it. */
+  --titlebar: 46px;
   --sans: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
   --mono: 'Cascadia Mono', 'Cascadia Code', Consolas, 'SF Mono', Menlo, 'DejaVu Sans Mono', monospace;
   color-scheme: light;
@@ -152,11 +154,12 @@ kbd {
   color: var(--muted);
 }
 
-/* ---------- Layout: the sidebar on the canvas, the main panel beside it ---------- */
+/* ---------- Layout: the top row, then the sidebar on the canvas and the main panel beside it ---------- */
 
 .app {
   display: grid;
   grid-template-columns: var(--side-width) minmax(0, 1fr);
+  grid-template-rows: var(--titlebar) minmax(0, 1fr);
   height: 100%;
 }
 
@@ -173,7 +176,7 @@ kbd {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  margin: var(--gap) var(--gap) var(--gap) 0;
+  margin: 0 var(--gap) var(--gap) 0;
   border: 1px solid var(--line);
   border-radius: var(--r-panel);
   background: var(--panel);
@@ -185,26 +188,74 @@ kbd {
   margin-left: var(--gap);
 }
 
-.app.side-hidden .bar {
-  padding-left: 52px;
+/*
+ * The window's top row is the page's own. It moves the window when dragged;
+ * the system's window buttons sit over its right end, or its left on macOS.
+ */
+.titlebar {
+  grid-column: 1 / -1;
+  display: flex;
+  min-width: 0;
+  height: var(--titlebar);
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  user-select: none;
+  -webkit-app-region: drag;
 }
 
-.side-show {
-  position: fixed;
-  top: 20px;
-  left: 21px;
-  z-index: 5;
+/* What can be clicked, or a path that can be selected, does not move the window. */
+.titlebar :is(button, a, input, select, textarea, .menu, .sub) {
+  -webkit-app-region: no-drag;
 }
 
+.tb-side {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+  width: var(--side-width);
+  padding: 0 10px 0 18px;
+}
+
+.app.side-hidden .tb-side {
+  width: auto;
+  padding: 0 0 0 12px;
+}
+
+:root[data-platform='darwin'] .tb-side {
+  padding-left: 84px;
+}
+
+.tb-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+/* In a narrow window the section's name goes first; its icon still says where you are. */
+@container (max-width: 640px) {
+  .bar .crumb,
+  .bar .slash {
+    display: none;
+  }
+}
+
+/* A view's bar, in the top row: where you are, and what you can do there. */
 .bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  height: 52px;
-  padding: 0 12px 0 16px;
-  border-bottom: 1px solid var(--line-soft);
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px 0 17px;
+}
+
+/* Only for moving the window, where the page has no top row of its own. */
+.window-drag {
+  height: var(--titlebar);
   flex: none;
+  -webkit-app-region: drag;
 }
 
 /* Where you are: section / the open item, the item in a small card. */
@@ -391,14 +442,6 @@ kbd {
   color: var(--text);
 }
 
-.side-show {
-  border: 1px solid var(--line);
-  background: var(--panel);
-  box-shadow: var(--shadow-xs);
-  width: 30px;
-  height: 30px;
-}
-
 .text-link {
   padding: 0;
   border: 0;
@@ -486,17 +529,7 @@ kbd {
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  padding: 10px 10px 12px;
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 40px;
-  padding: 0 0 0 8px;
-  margin-bottom: 8px;
-  flex: none;
+  padding: 2px 10px 12px;
 }
 
 .logo {
@@ -1633,7 +1666,7 @@ kbd {
 
 /* ---------- Files and changes ---------- */
 
-.files .bar-right {
+.bar-right.keep {
   flex: none;
 }
 
@@ -2040,6 +2073,13 @@ kbd {
   height: 100%;
 }
 
+.boot .window-drag {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
 .boot-card {
   max-width: 420px;
   text-align: center;
@@ -2083,15 +2123,22 @@ kbd {
 /* ---------- Settings window ---------- */
 
 .settings-page {
+  display: flex;
+  flex-direction: column;
   height: 100%;
-  overflow-y: auto;
   user-select: text;
+}
+
+.settings-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .settings-column {
   max-width: 640px;
   margin: 0 auto;
-  padding: 28px 28px 40px;
+  padding: 0 28px 40px;
 }
 
 .settings-head {

@@ -28,6 +28,7 @@ const api: SettingsApi = {
   signOut: () => invoke('settings:sign-out'),
   save: (patch) => invoke('settings:save', patch),
   openLink: (url) => ipcRenderer.send('settings:open-link', url),
+  setWindowTheme: (theme) => ipcRenderer.send('settings:window-theme', theme),
 };
 
 contextBridge.exposeInMainWorld('diptychSettings', api);

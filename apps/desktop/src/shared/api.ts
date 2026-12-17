@@ -115,6 +115,12 @@ export interface InstallProgress {
   total?: number;
 }
 
+/** The colors a window is drawn in. */
+export type WindowTheme = 'light' | 'dark';
+
+/** How tall the window's top row is: the system's window buttons fit it. */
+export const TITLEBAR_HEIGHT = 46;
+
 export interface DiptychApi {
   platform: string;
   /** Set for automated checks: the terminal is drawn so its text can be read. */
@@ -165,6 +171,8 @@ export interface DiptychApi {
   copy(text: string): void;
   /** Opens the settings window, where keys and sign-in live. */
   openSettings(): void;
+  /** Draws the system's window buttons in the page's colors. */
+  setWindowTheme(theme: WindowTheme): void;
 }
 
 /** Providers set up with a key. */
@@ -203,4 +211,5 @@ export interface SettingsApi {
   signOut(): Promise<string>;
   save(patch: PreferencesPatch): Promise<Settings>;
   openLink(url: string): void;
+  setWindowTheme(theme: WindowTheme): void;
 }

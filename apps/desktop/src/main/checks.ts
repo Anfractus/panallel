@@ -2,7 +2,7 @@
 // The window shows text from chats, terminals and other machines; if a page
 // ever ran something it should not, it still could only ask for these.
 import type { TermRef } from '@diptych/client/terminal/link.js';
-import { CHAT_METHODS, FILES_ACTIONS, type ChatMethod, type FilesAction, type FilesKind, type KeyProvider, type PreferencesPatch } from '../shared/api.js';
+import { CHAT_METHODS, FILES_ACTIONS, type ChatMethod, type FilesAction, type FilesKind, type KeyProvider, type PreferencesPatch, type WindowTheme } from '../shared/api.js';
 
 /** The same rule diptych-core has for machine names. */
 const MACHINE = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -73,6 +73,11 @@ export function optionalPath(v: unknown): string | undefined {
 }
 
 /** A web address to open in the browser; anything else is refused. */
+export function windowTheme(v: unknown): WindowTheme {
+  if (v === 'light' || v === 'dark') return v;
+  throw new BadRequest('Bad request.');
+}
+
 export function webLink(v: unknown): string | undefined {
   if (typeof v !== 'string' || v.length > 8192) return undefined;
   try {

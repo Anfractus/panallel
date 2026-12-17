@@ -14,6 +14,7 @@ import { Logo, PanelIcon, ToneIcon } from './icons.js';
 import { applyDelta, draftChat, withChat } from './chats.js';
 import { Sidebar, type CoreSetup } from './Sidebar.js';
 import { TerminalView } from './TerminalView.js';
+import { BarSlot } from './titlebar.js';
 import { useSidebarHidden, useTheme } from './theme.js';
 
 type MainView = { kind: 'chat' } | { kind: 'terminal'; ref: TermRef };
@@ -48,6 +49,8 @@ const START_SIZE = { cols: 120, rows: 32 };
 
 export function App() {
   const [boot, setBoot] = useState<Boot>({ kind: 'starting' });
+  // The views put their bars in the window's top row.
+  const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
   const [theme, setTheme] = useTheme();
   const [sideHidden, setSideHidden] = useSidebarHidden();
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -331,6 +334,7 @@ export function App() {
   if (boot.kind !== 'ready' || !settings) {
     return (
       <div className="boot">
+        <div className="window-drag" />
         <div className="boot-card">
           <div className="logo-tile">
             <Logo size={30} />
@@ -353,48 +357,62 @@ export function App() {
 
   return (
     <div className={`app${sideHidden ? ' side-hidden' : ''}`}>
-      {sideHidden ? (
-        <button type="button" className="icon side-show" onClick={() => setSideHidden(false)} title="Show the sidebar" aria-label="Show the sidebar">
-          <PanelIcon />
-        </button>
-      ) : null}
-      <Sidebar
-        groups={groups}
-        coreMissing={coreMissing}
-        coreSetup={coreSetup}
-        onInstallCore={() => void installCore()}
-        chats={chats}
-        busyChats={busyChats}
-        shownTerm={shownTerm}
-        currentChatId={view.kind === 'chat' ? current.id : null}
-        theme={theme}
-        onTheme={setTheme}
-        onHide={() => setSideHidden(true)}
-        onNewChat={newChat}
-        onOpenChat={openChat}
-        onDeleteChat={deleteChat}
-        onNewTerm={(m) => void newTerm(m)}
-        onOpenTerm={(ref) => setView({ kind: 'terminal', ref })}
-        onOpenFiles={(kind, machine, where) => void openFiles(kind, machine, where)}
-      />
-      {view.kind === 'files' && files ? (
-        files.state.kind === 'tree' ? (
-          <FilesPane state={files.state} preview={files.preview} onAct={filesAct} onSelect={filesSelect} onToggle={filesToggle} onClose={closeFiles} />
-        ) : (
-          <ChangesPane state={files.state} diff={files.diff} onAct={filesAct} onSelect={filesSelect} onClose={closeFiles} />
-        )
-      ) : shownTerm ? (
-        <TerminalView
-          termRef={shownTerm}
-          info={shownInfo}
+      <header className="titlebar">
+        <div className="tb-side">
+          {sideHidden ? (
+            <button type="button" className="icon side-show" onClick={() => setSideHidden(false)} title="Show the sidebar" aria-label="Show the sidebar">
+              <PanelIcon />
+            </button>
+          ) : (
+            <>
+              <Logo />
+              <span className="brand-name">Diptych</span>
+              <button type="button" className="icon side-toggle" onClick={() => setSideHidden(true)} title="Hide the sidebar" aria-label="Hide the sidebar">
+                <PanelIcon />
+              </button>
+            </>
+          )}
+        </div>
+        <div className="tb-main" ref={setBarSlot} />
+      </header>
+      <BarSlot.Provider value={barSlot}>
+        <Sidebar
+          groups={groups}
+          coreMissing={coreMissing}
+          coreSetup={coreSetup}
+          onInstallCore={() => void installCore()}
+          chats={chats}
+          busyChats={busyChats}
+          shownTerm={shownTerm}
+          currentChatId={view.kind === 'chat' ? current.id : null}
           theme={theme}
-          onNotice={notify}
-          onClosed={() => setView({ kind: 'chat' })}
-          onOpenFiles={(kind) => void openFiles(kind, shownTerm.machine, shownInfo?.cwd)}
+          onTheme={setTheme}
+          onNewChat={newChat}
+          onOpenChat={openChat}
+          onDeleteChat={deleteChat}
+          onNewTerm={(m) => void newTerm(m)}
+          onOpenTerm={(ref) => setView({ kind: 'terminal', ref })}
+          onOpenFiles={(kind, machine, where) => void openFiles(kind, machine, where)}
         />
-      ) : (
-        <ChatView chat={current} streamingIndex={streamingIndex} settings={settings} providers={providers} connected={connected} onSend={send} onStop={stop} onNotice={notify} />
-      )}
+        {view.kind === 'files' && files ? (
+          files.state.kind === 'tree' ? (
+            <FilesPane state={files.state} preview={files.preview} onAct={filesAct} onSelect={filesSelect} onToggle={filesToggle} onClose={closeFiles} />
+          ) : (
+            <ChangesPane state={files.state} diff={files.diff} onAct={filesAct} onSelect={filesSelect} onClose={closeFiles} />
+          )
+        ) : shownTerm ? (
+          <TerminalView
+            termRef={shownTerm}
+            info={shownInfo}
+            theme={theme}
+            onNotice={notify}
+            onClosed={() => setView({ kind: 'chat' })}
+            onOpenFiles={(kind) => void openFiles(kind, shownTerm.machine, shownInfo?.cwd)}
+          />
+        ) : (
+          <ChatView chat={current} streamingIndex={streamingIndex} settings={settings} providers={providers} connected={connected} onSend={send} onStop={stop} onNotice={notify} />
+        )}
+      </BarSlot.Provider>
       <div className="notices" aria-live="polite">
         {notices.map((n) => (
           <div key={n.id} className={`notice ${n.tone}`}>

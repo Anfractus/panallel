@@ -6,7 +6,7 @@ import { terminalName } from '@diptych/client/terminal/names.js';
 import type { ChatSummary } from '@diptych/protocol/types.js';
 import type { CoreAbsent, FilesKind, InstallProgress, TermGroup } from '../shared/api.js';
 import { api } from './api.js';
-import { ChangesIcon, CloseIcon, FolderIcon, HelpIcon, Logo, MoonIcon, NewChatIcon, PanelIcon, PlusIcon, SettingsIcon } from './icons.js';
+import { ChangesIcon, CloseIcon, FolderIcon, HelpIcon, MoonIcon, NewChatIcon, PlusIcon, SettingsIcon } from './icons.js';
 import type { Theme } from './theme.js';
 
 /** Where Help leads. */
@@ -24,7 +24,6 @@ interface Props {
   currentChatId: string | null;
   theme: Theme;
   onTheme: (theme: Theme) => void;
-  onHide: () => void;
   onNewChat: () => void;
   onOpenChat: (id: string) => void;
   onDeleteChat: (id: string) => void;
@@ -115,13 +114,6 @@ export function Sidebar(p: Props) {
   const dark = p.theme === 'dark';
   return (
     <aside className="side">
-      <div className="brand">
-        <Logo />
-        <span className="brand-name">Diptych</span>
-        <button type="button" className="icon side-toggle" onClick={p.onHide} title="Hide the sidebar" aria-label="Hide the sidebar">
-          <PanelIcon />
-        </button>
-      </div>
       <button type="button" className="item new-chat" onClick={p.onNewChat} title={`New chat (${mod()}N)`}>
         <NewChatIcon />
         <span className="item-text">New chat</span>

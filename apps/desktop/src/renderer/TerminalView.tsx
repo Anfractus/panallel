@@ -12,6 +12,7 @@ import { HISTORY_LINES, type FilesKind } from '../shared/api.js';
 import { api } from './api.js';
 import { ChangesIcon, FolderIcon, TerminalIcon } from './icons.js';
 import type { Theme } from './theme.js';
+import { Bar } from './titlebar.js';
 
 type State = 'connecting' | 'running' | 'ended' | 'lost' | 'closed' | 'waiting';
 
@@ -287,7 +288,7 @@ export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles, t
   const closeWarning = t?.waiting ? 'It will not run again.' : t?.status === 'running' && state !== 'ended' ? 'Its program will be ended.' : '';
   return (
     <main className="view terminal">
-      <header className="bar">
+      <Bar>
         <div className="crumbs">
           <TerminalIcon className="crumb-icon" />
           <span className="crumb">{termRef.machine ?? 'This computer'}</span>
@@ -326,7 +327,7 @@ export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles, t
             </button>
           )}
         </div>
-      </header>
+      </Bar>
       <div className="term-area">
         <div className="term-card">
           <div className="term-box" ref={boxRef} data-state={state} />

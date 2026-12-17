@@ -57,6 +57,7 @@ const api: DiptychApi = {
   openLink: (url) => ipcRenderer.send('open-link', url),
   copy: (text) => ipcRenderer.send('copy', text),
   openSettings: () => ipcRenderer.send('settings:open'),
+  setWindowTheme: (theme) => ipcRenderer.send('window:theme', theme),
 };
 
 contextBridge.exposeInMainWorld('diptych', api);

@@ -23,13 +23,32 @@ function write(key: string, value: string): void {
   }
 }
 
+/** The page's way to the main process, in the main window or the settings window. */
+interface Frame {
+  platform: string;
+  setWindowTheme(theme: Theme): void;
+}
+
+function frame(): Frame | undefined {
+  const w = window as unknown as { diptych?: Frame; diptychSettings?: Frame };
+  return w.diptych ?? w.diptychSettings;
+}
+
 export function savedTheme(): Theme {
   return read(THEME_KEY) === 'dark' ? 'dark' : 'light';
 }
 
-/** Sets the colors before anything is drawn, so a window never flashes the other theme. */
+/**
+ * Sets the colors before anything is drawn, so a window never flashes the
+ * other theme, and has the system's window buttons drawn in them too.
+ */
 export function applyTheme(theme: Theme = savedTheme()): void {
-  document.documentElement.dataset.theme = theme;
+  const root = document.documentElement;
+  root.dataset.theme = theme;
+  const f = frame();
+  if (!f) return;
+  root.dataset.platform = f.platform;
+  f.setWindowTheme(theme);
 }
 
 export function useTheme(): [Theme, (theme: Theme) => void] {
