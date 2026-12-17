@@ -28,27 +28,27 @@ interface Props {
 }
 
 const DARK = {
-  background: '#141417',
-  foreground: '#dcdce0',
-  cursor: '#dcdce0',
-  cursorAccent: '#141417',
+  background: '#191919',
+  foreground: '#e0e0e0',
+  cursor: '#e0e0e0',
+  cursorAccent: '#191919',
   selectionBackground: '#2c4a80',
-  black: '#1f1f24',
+  black: '#262626',
   red: '#f16a6e',
   green: '#3ccf7a',
   yellow: '#f0b429',
   blue: '#5f9bf8',
   magenta: '#c08cf0',
   cyan: '#3cc4d6',
-  white: '#dcdce0',
-  brightBlack: '#5e5e68',
+  white: '#d4d4d4',
+  brightBlack: '#666666',
   brightRed: '#ff8f92',
   brightGreen: '#6fe09e',
   brightYellow: '#f7cd6b',
   brightBlue: '#8fb8ff',
   brightMagenta: '#d6acf7',
   brightCyan: '#79dceb',
-  brightWhite: '#f5f5f7',
+  brightWhite: '#f5f5f5',
 };
 
 const LIGHT = {
