@@ -10,7 +10,8 @@
   "scripts": {
     "build": "vite build",
     "start": "electron .",
-    "dev": "node scripts/dev.mjs"
+    "dev": "node scripts/dev.mjs",
+    "dist": "node scripts/package.mjs"
   },
   "dependencies": {
     "@diptych/client": "0.1.0",
@@ -29,6 +30,7 @@
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.8.1",
+    "electron-builder": "^26.18.0",
     "vite": "^8.4.4"
   }
 }

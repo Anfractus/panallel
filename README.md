@@ -224,7 +224,10 @@ To try the desktop app (it needs Node 22.12 or newer; the first run downloads El
 ```bash
 npm run desktop       # builds and opens it
 npm run desktop:dev   # changes to the window show up as you save
+npm run desktop:dist  # packages it for your system, in apps/desktop/release/dist
 ```
+
+The package is an installer on Windows, a dmg and a zip on macOS, and an AppImage and a deb on Linux. It is not signed yet, so Windows and macOS ask before you open it the first time.
 
 Without diptych-core, the desktop app offers to install it for you, in the same place the install script uses.
 

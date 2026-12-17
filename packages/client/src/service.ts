@@ -22,8 +22,18 @@ export interface AppInfo {
   version: string;
 }
 
+let ownServiceMain: string | undefined;
+
+/**
+ * Names the service's program when the app carries its own copy, as a
+ * packaged desktop app does; otherwise it is found among the installed packages.
+ */
+export function setServiceMain(file: string): void {
+  ownServiceMain = file;
+}
+
 function serviceMain(): string {
-  return fileURLToPath(import.meta.resolve('@diptych/host/main'));
+  return ownServiceMain ?? fileURLToPath(import.meta.resolve('@diptych/host/main'));
 }
 
 /** Starts the chat service in the background, detached from this app. */

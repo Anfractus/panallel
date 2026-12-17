@@ -2,6 +2,7 @@
 // everything that needs Node (the chat service, diptych-core). Both pages run
 // sandboxed, without Node, and may only send the requests in checks.ts; keys
 // and sign-in are taken only from the settings window.
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +21,7 @@ import {
   type IpcMainInvokeEvent,
   type WebContents,
 } from 'electron';
+import { setServiceMain } from '@diptych/client/service.js';
 import { cleanText, describeActivity } from '@diptych/client/terminal/activity.js';
 import { terminalName } from '@diptych/client/terminal/names.js';
 import type { ProgramStatus } from '@diptych/client/terminal/core.js';
@@ -32,6 +34,11 @@ import * as check from './checks.js';
 import { TerminalHub } from './terminals.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// A packaged app carries the chat service in one file beside this one.
+const OWN_SERVICE = path.join(here, 'service.js');
+if (existsSync(OWN_SERVICE)) setServiceMain(OWN_SERVICE);
+/** The window icon on Linux; elsewhere the program's own icon is used. */
+const ICON = path.join(here, '..', 'icon.png');
 const PAGE_DIR = path.join(here, '..', 'renderer');
 const PRELOAD = path.join(here, '..', 'preload', 'preload.cjs');
 const SETTINGS_PRELOAD = path.join(here, '..', 'preload', 'settings.cjs');
@@ -182,8 +189,9 @@ let windowTheme: WindowTheme = 'light';
  */
 function frame(): BrowserWindowConstructorOptions {
   const colors = WINDOW_COLORS[windowTheme];
+  const icon = process.platform === 'linux' && existsSync(ICON) ? { icon: ICON } : {};
   if (process.platform === 'darwin') return { backgroundColor: colors.color, titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 16 } };
-  return { backgroundColor: colors.color, titleBarStyle: 'hidden', titleBarOverlay: { ...colors, height: TITLEBAR_HEIGHT } };
+  return { ...icon, backgroundColor: colors.color, titleBarStyle: 'hidden', titleBarOverlay: { ...colors, height: TITLEBAR_HEIGHT } };
 }
 
 /** Draws a window's buttons and background in the page's theme. */
