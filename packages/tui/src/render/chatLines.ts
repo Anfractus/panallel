@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { PROVIDERS, formatCost, type ChatMessage, type LocalCurrency } from '@diptych/protocol';
+import { PROVIDERS, formatBytes, formatCost, type ChatMessage, type LocalCurrency } from '@diptych/protocol';
 import { renderMarkdown, wrapLines } from './markdown.js';
 
 export interface LineOptions {
@@ -26,7 +26,13 @@ export function buildChatLines(messages: ChatMessage[], o: LineOptions): string[
 
     if (m.role === 'user') {
       lines.push(chalk.bold.cyan('You'));
-      lines.push(...wrapLines(m.content, w));
+      // Files sent from the desktop app: named, never drawn.
+      for (const a of m.attachments ?? []) {
+        // eslint-disable-next-line no-control-regex
+        const name = String(a.name).replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+        lines.push(...wrapLines(`+ ${a.kind === 'image' ? 'picture' : 'file'} ${name} · ${formatBytes(a.size)}`, w).map((l) => chalk.gray(l)));
+      }
+      if (m.content) lines.push(...wrapLines(m.content, w));
       return;
     }
 

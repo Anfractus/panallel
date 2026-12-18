@@ -46,9 +46,22 @@ export type StreamEvent =
   | { type: 'usage'; usage: Usage; costUsd?: number }
   | { type: 'done' };
 
+/** A file of a message, read from disk for a request. */
+export interface RequestFile {
+  name: string;
+  type: string;
+  kind: 'image' | 'text';
+  data: Buffer;
+}
+
+/** A message as sent to a model, with its files. */
+export interface RequestMessage extends ChatMessage {
+  files?: RequestFile[];
+}
+
 export interface StreamRequest {
   model: string;
-  messages: ChatMessage[];
+  messages: RequestMessage[];
   system?: string;
   thinking: boolean;
   effort: Effort;

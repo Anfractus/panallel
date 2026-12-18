@@ -6,6 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 
+/** A message's words, whether its content is text or a list of parts. */
+const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p) => p.type === 'text' || p.type === 'input_text').map((p) => p.text).join('\n') : '');
+/** How many pictures came with a message. */
+const picturesOf = (c) => (Array.isArray(c) ? c.filter((p) => p.type === 'image_url' || p.type === 'input_image').length : 0);
+const saidPictures = (n) => (n ? `\n\nYou sent ${n} picture${n === 1 ? '' : 's'}.` : '');
+
 export async function startMock({ port = 0, delayMs = 15 } = {}) {
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256', use: 'sig' };
@@ -125,14 +131,15 @@ export async function startMock({ port = 0, delayMs = 15 } = {}) {
       sse(res);
       const send = (o) => res.write(`data: ${JSON.stringify(o)}\n\n`);
       const chunk = (delta, extra = {}) => ({ id: 'x', object: 'chat.completion.chunk', created: 0, model: body.model, choices: [{ index: 0, delta, finish_reason: null }], ...extra });
-      const last = body.messages.at(-1)?.content ?? '';
+      const last = textOf(body.messages.at(-1)?.content);
+      const pictures = picturesOf(body.messages.at(-1)?.content);
       if (body.thinking?.type === 'enabled') {
         for (const part of ['The user ', 'said hello. ', 'I will give ', 'a short, friendly ', 'answer and add ', 'a code example.']) {
           send(chunk({ reasoning_content: part }));
           await wait(delayMs);
         }
       }
-      const answer = `Hello! **${body.model}** here.\n\nYou asked: _${last.slice(0, 40)}_\n\n\`\`\`ts\nconst greet = (name: string) => \`Hello, \${name}\`;\nconsole.log(greet('world'));\n\`\`\`\n\n- Point one\n- Point two`;
+      const answer = `Hello! **${body.model}** here.\n\nYou asked: _${last.slice(0, 40)}_${saidPictures(pictures)}\n\n\`\`\`ts\nconst greet = (name: string) => \`Hello, \${name}\`;\nconsole.log(greet('world'));\n\`\`\`\n\n- Point one\n- Point two`;
       // Asked for a formula, the reply has math the way models write it.
       const math = /formula/i.test(last) ? '\n\nA power series:\n\n\\[ \\sum_{n=0}^{+\\infty} a_n x^n \\]\n\nwhere \\(a_n\\) are numbers and $x$ is real; it costs $5 and $10.' : '';
       for (const part of (answer + math).match(/[\s\S]{1,12}/g)) {
@@ -165,7 +172,7 @@ export async function startMock({ port = 0, delayMs = 15 } = {}) {
       }
       sse(res);
       const send = (o) => res.write(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`);
-      const last = body.input.at(-1)?.content ?? '';
+      const last = textOf(body.input.at(-1)?.content);
       if (last.includes('limit')) {
         send({ type: 'response.failed', response: { id: 'r', status: 'failed', error: { code: 'subscription_sharing_usage_limit_exceeded', message: 'limit' } } });
         return res.end();
@@ -175,7 +182,7 @@ export async function startMock({ port = 0, delayMs = 15 } = {}) {
         return res.end(); // drop before response.completed
       }
       send({ type: 'response.created', response: { id: 'r', status: 'in_progress' } });
-      for (const part of ['Answering ', 'with your ', 'ChatGPT ', 'plan: ', last.slice(0, 30)]) {
+      for (const part of ['Answering ', 'with your ', 'ChatGPT ', 'plan: ', last.slice(0, 30), saidPictures(picturesOf(body.input.at(-1)?.content))].filter(Boolean)) {
         send({ type: 'response.output_text.delta', delta: part, item_id: 'i', output_index: 0, content_index: 0 });
         await wait(delayMs);
       }

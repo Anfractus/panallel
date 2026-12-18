@@ -1,8 +1,9 @@
 import { PROVIDERS, type ChatSnapshot, type ChatSummary, type Events, type UsageRow, type UsageSummary } from '@diptych/protocol';
 import { deleteChat, listChats, saveChat, titleFrom } from '../core/store.js';
+import { deleteFiles, readFile, requestFiles, saveFiles, type NewFile } from '../core/files.js';
 import type { Chat, ChatMessage, Credentials, ProviderId, StoredSettings, StreamRequest } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
-import { isConfigured, streamChat } from '../providers/index.js';
+import { imageSupport, isConfigured, streamChat } from '../providers/index.js';
 
 /** Chat ids are also file names, so only safe characters are allowed. */
 export const CHAT_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -99,7 +100,15 @@ export class Chats {
     return { chat, streaming: act ? { index: act.index, seq: act.seq } : undefined };
   }
 
-  send(id: string, text: string): void {
+  /** A file sent with a message in the chat, in base64. */
+  attachment(id: string, fileId: string): { type: string; data: string } {
+    const meta = this.chats.get(id)?.messages.flatMap((m) => m.attachments ?? []).find((a) => a.id === fileId);
+    const data = meta && readFile(id, fileId);
+    if (!meta || !data) throw new ProviderError('That file is no longer available.', 'not_found');
+    return { type: meta.type, data: data.toString('base64') };
+  }
+
+  send(id: string, text: string, files: NewFile[] = []): void {
     if (this.active.has(id)) {
       throw new ProviderError('A reply is still being written in this chat. Stop it or wait for it to finish.', 'busy');
     }
@@ -109,13 +118,23 @@ export class Chats {
     if (!isConfigured(provider, this.deps.creds())) {
       throw new ProviderError(`${meta.label} is not set up. Type ${meta.setupCmd} to get started (${meta.setupWhere}).`, 'not_configured');
     }
+    if (files.some((f) => f.meta.kind === 'image')) {
+      const support = imageSupport(provider, settings.model);
+      if (support.images === false) {
+        throw new ProviderError(`${support.label} cannot read pictures. Choose a model that can, or send the message without them.`, 'no_images');
+      }
+    }
     const now = new Date().toISOString();
+    const title = titleFrom(text.trim() ? text : (files[0]?.meta.name ?? ''));
     let chat = this.chats.get(id);
     if (!chat) {
-      chat = { id, title: titleFrom(text), createdAt: now, updatedAt: now, messages: [] };
+      chat = { id, title, createdAt: now, updatedAt: now, messages: [] };
       this.chats.set(id, chat);
-    } else if (!chat.messages.length) chat.title = titleFrom(text);
-    chat.messages.push({ role: 'user', content: text, createdAt: now });
+    } else if (!chat.messages.length) chat.title = title;
+    saveFiles(id, files);
+    const asked: ChatMessage = { role: 'user', content: text, createdAt: now };
+    if (files.length) asked.attachments = files.map((f) => f.meta);
+    chat.messages.push(asked);
     const reply: ChatMessage = { role: 'assistant', content: '', provider, model: settings.model, createdAt: now };
     chat.messages.push(reply);
     chat.updatedAt = now;
@@ -127,7 +146,7 @@ export class Chats {
     this.deps.emit('chat.updated', { chat, streaming: { index, seq: 0 } });
     act.done = this.run(chat, reply, act, provider, {
       model: settings.model,
-      messages: chat.messages.slice(0, index),
+      messages: chat.messages.slice(0, index).map((m) => (m.attachments?.length ? { ...m, files: requestFiles(id, m.attachments) } : m)),
       system: settings.systemPrompt || undefined,
       thinking: settings.thinking && meta.supportsThinking,
       effort: settings.effort,
@@ -144,6 +163,7 @@ export class Chats {
     this.active.get(id)?.ctrl.abort();
     this.chats.delete(id);
     deleteChat(id);
+    deleteFiles(id);
     this.deps.emit('chat.deleted', { id });
   }
 

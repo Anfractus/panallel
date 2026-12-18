@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Preview } from '@diptych/client/files/browser.js';
 import type { DiffView } from '@diptych/client/files/changes.js';
 import type { TermRef } from '@diptych/client/terminal/link.js';
-import type { Chat, ChatSummary, ProviderStatus, Settings } from '@diptych/protocol/types.js';
+import type { AttachmentInput, Chat, ChatSummary, ProviderStatus, Settings } from '@diptych/protocol/types.js';
 import type { CoreAbsent, FilesAction, FilesKind, FilesState, SettingsShown, TermGroup, Tone } from '../shared/api.js';
 import { api } from './api.js';
 import { ActivityBar, type Activity } from './ActivityBar.js';
@@ -269,9 +269,9 @@ export function App() {
   );
 
   const send = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (text: string, attachments?: AttachmentInput[]): Promise<boolean> => {
       try {
-        await api.chat.call('chat.send', { chatId: current.id, text });
+        await api.chat.call('chat.send', attachments?.length ? { chatId: current.id, text, attachments } : { chatId: current.id, text });
         return true;
       } catch (err) {
         notify((err as Error).message, 'error');

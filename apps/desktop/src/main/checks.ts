@@ -2,6 +2,7 @@
 // The window shows text from chats, terminals and other machines; if a page
 // ever ran something it should not, it still could only ask for these.
 import type { TermRef } from '@diptych/client/terminal/link.js';
+import { ATTACH_LIMITS } from '@diptych/protocol/attachments.js';
 import { CHAT_METHODS, FILES_ACTIONS, SETTINGS_PAGES, type ChatMethod, type FilesAction, type FilesKind, type KeyProvider, type PreferencesPatch, type SettingsPageId, type WindowTheme } from '../shared/api.js';
 
 /** The same rule diptych-core has for machine names. */
@@ -15,6 +16,29 @@ export class BadRequest extends Error {}
 export function chatMethod(v: unknown): ChatMethod {
   if (typeof v === 'string' && (CHAT_METHODS as readonly string[]).includes(v)) return v as ChatMethod;
   throw new BadRequest('The window may not ask for that.');
+}
+
+/** The most base64 text the files of one message may come to. */
+const MAX_FILES_TEXT = Math.ceil(ATTACH_LIMITS.totalBytes / 3) * 4 + ATTACH_LIMITS.files * 4;
+
+/**
+ * A chat request's parameters. The service checks every field; here the files
+ * of a message are only held to their number and size, so no window can send
+ * more than a message may carry.
+ */
+export function chatParams(method: ChatMethod, v: unknown): Record<string, unknown> {
+  const p = plainObject(v);
+  if (method !== 'chat.send' || p.attachments === undefined) return p;
+  const list = p.attachments;
+  if (!Array.isArray(list) || list.length > ATTACH_LIMITS.files) throw new BadRequest('Bad files.');
+  let total = 0;
+  for (const f of list) {
+    const o = plainObject(f);
+    if (typeof o.name !== 'string' || o.name.length > 1000 || typeof o.type !== 'string' || o.type.length > 200 || typeof o.data !== 'string') throw new BadRequest('Bad files.');
+    total += o.data.length;
+  }
+  if (total > MAX_FILES_TEXT) throw new BadRequest('The files are too large.');
+  return p;
 }
 
 export function plainObject(v: unknown): Record<string, unknown> {

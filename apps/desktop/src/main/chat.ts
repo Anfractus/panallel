@@ -4,7 +4,7 @@
 import { ServiceLink, openService, type AppInfo } from '@diptych/client/service.js';
 import type { Events, Method, Methods } from '@diptych/protocol/rpc.js';
 import { CHAT_EVENTS, type ChatEvent } from '../shared/api.js';
-import { chatMethod, plainObject } from './checks.js';
+import { chatMethod, chatParams } from './checks.js';
 
 export interface ChatHandlers {
   event: (e: ChatEvent) => void;
@@ -46,7 +46,7 @@ export class ChatBridge {
   /** A request from the main window: only the methods it may ask for. */
   async call(method: unknown, params: unknown): Promise<unknown> {
     const m = chatMethod(method);
-    const p = plainObject(params);
+    const p = chatParams(m, params);
     return this.request(m, p as never);
   }
 

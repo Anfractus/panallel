@@ -2,6 +2,7 @@ import OpenAI from 'openai';
 import type { ModelInfo, StreamEvent, StreamRequest } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
 import { planErrorMessage, toProviderError } from './errors.js';
+import { dataUrl, hasBody, imagesOf, textWithFiles } from './parts.js';
 
 export const OPENAI_BASE_URL = process.env.DIPTYCH_OPENAI_BASE_URL ?? 'https://api.openai.com/v1';
 
@@ -16,8 +17,17 @@ function client(token: string) {
  */
 export async function* streamResponses(token: string, req: StreamRequest, signal: AbortSignal, label: string): AsyncGenerator<StreamEvent> {
   const input = req.messages
-    .filter((m) => !m.error && m.content)
-    .map((m) => ({ role: m.role, content: m.content }));
+    .filter((m) => !m.error && hasBody(m))
+    .map((m) => {
+      const text = textWithFiles(m);
+      const images = imagesOf(m);
+      if (m.role !== 'user' || !images.length) return { role: m.role, content: text };
+      // Pictures go as input_image parts, beside the words.
+      return {
+        role: m.role,
+        content: [...(text ? [{ type: 'input_text', text }] : []), ...images.map((f) => ({ type: 'input_image', image_url: dataUrl(f) }))],
+      };
+    });
 
   const body: Record<string, unknown> = { model: req.model, input, store: false, stream: true };
   if (req.system) body.instructions = req.system;
@@ -83,10 +93,10 @@ export async function listPlanModels(token: string): Promise<ModelInfo[]> {
   if (Array.isArray(json.models)) {
     return json.models
       .filter((m: any) => m.visibility === 'list' && m.slug)
-      .map((m: any): ModelInfo => ({ id: m.slug, label: m.display_name ?? m.slug, provider: 'chatgpt' }));
+      .map((m: any): ModelInfo => ({ id: m.slug, label: m.display_name ?? m.slug, provider: 'chatgpt', images: true }));
   }
   if (Array.isArray(json.data)) {
-    return json.data.map((m: any): ModelInfo => ({ id: m.id, label: m.id, provider: 'chatgpt' }));
+    return json.data.map((m: any): ModelInfo => ({ id: m.id, label: m.id, provider: 'chatgpt', images: true }));
   }
   return [];
 }
@@ -101,5 +111,5 @@ export async function listApiModels(apiKey: string): Promise<ModelInfo[]> {
     .filter((id) => /^(gpt-|o\d|chatgpt-)/.test(id) && !NON_CHAT.test(id))
     .sort()
     .reverse()
-    .map((id): ModelInfo => ({ id, label: id, provider: 'openai' }));
+    .map((id): ModelInfo => ({ id, label: id, provider: 'openai', images: true }));
 }

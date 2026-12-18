@@ -2,7 +2,8 @@ import { PROVIDER_ORDER, type ProviderStatus } from '@diptych/protocol';
 import type { ChatGptRecord, Credentials, ModelInfo, ProviderId, StreamEvent, StreamRequest } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
 import { ensureFresh } from '../auth/siwc.js';
-import { listDeepSeekModels, streamDeepSeek } from './deepseek.js';
+import { deepseekImages, listDeepSeekModels, streamDeepSeek } from './deepseek.js';
+import { withoutImages } from './parts.js';
 import { listApiModels, listPlanModels, streamResponses } from './responses.js';
 
 export function isConfigured(id: ProviderId, c: Credentials): boolean {
@@ -42,6 +43,12 @@ export async function listModels(id: ProviderId, creds: Credentials, save: SaveC
   return listPlanModels(rec.access_token!);
 }
 
+/** Can the model read pictures? Its name is for the message when it cannot. */
+export function imageSupport(id: ProviderId, model: string): { images?: boolean; label: string } {
+  if (id === 'deepseek') return deepseekImages(model);
+  return { images: true, label: model };
+}
+
 export async function* streamChat(
   id: ProviderId,
   creds: Credentials,
@@ -49,6 +56,8 @@ export async function* streamChat(
   req: StreamRequest,
   signal: AbortSignal,
 ): AsyncGenerator<StreamEvent> {
+  // Pictures earlier in the chat are named instead for a model that cannot read them.
+  if (imageSupport(id, req.model).images === false) req = { ...req, messages: withoutImages(req.messages) };
   if (id === 'deepseek') {
     yield* streamDeepSeek(creds.deepseek?.apiKey, req, signal);
     return;

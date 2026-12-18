@@ -3,15 +3,22 @@ import type { ModelInfo, StreamEvent, StreamRequest } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
 import { deepseekCost } from '../core/pricing.js';
 import { toProviderError } from './errors.js';
+import { dataUrl, hasBody, imagesOf, textWithFiles } from './parts.js';
 
 const BASE_URL = process.env.DIPTYCH_DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com';
 
 /** Known models. New models returned by the API are added to the list automatically. */
 const KNOWN: ModelInfo[] = [
-  { id: 'deepseek-flash', label: 'DeepSeek V4.1 Flash', provider: 'deepseek', thinking: true, note: 'newest · low cost · understands images' },
-  { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', provider: 'deepseek', thinking: true, note: 'most capable' },
+  { id: 'deepseek-flash', label: 'DeepSeek V4.1 Flash', provider: 'deepseek', thinking: true, images: true, note: 'newest · low cost · understands images' },
+  { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', provider: 'deepseek', thinking: true, images: false, note: 'most capable' },
 ];
 const RETIRED = new Set(['deepseek-chat', 'deepseek-reasoner', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp']);
+
+/** Can the model read pictures? Unknown for models this list does not know. */
+export function deepseekImages(model: string): { images?: boolean; label: string } {
+  const known = KNOWN.find((k) => k.id === model);
+  return { images: known?.images, label: known?.label ?? model };
+}
 
 function client(apiKey: string) {
   return new OpenAI({ apiKey, baseURL: BASE_URL });
@@ -34,12 +41,17 @@ export async function listDeepSeekModels(apiKey?: string): Promise<ModelInfo[]> 
 export async function* streamDeepSeek(apiKey: string | undefined, req: StreamRequest, signal: AbortSignal): AsyncGenerator<StreamEvent> {
   if (!apiKey) throw new ProviderError('No DeepSeek API key. Add one with /key deepseek.', 'no_key');
 
-  const messages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [];
+  type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+  const messages: { role: 'system' | 'user' | 'assistant'; content: string | Part[] }[] = [];
   if (req.system) messages.push({ role: 'system', content: req.system });
   for (const m of req.messages) {
-    if (m.error || !m.content) continue;
+    if (m.error || !hasBody(m)) continue;
     // Thinking text is not sent back; without tool calls the API doesn't need it.
-    messages.push({ role: m.role, content: m.content });
+    const text = textWithFiles(m);
+    const images = imagesOf(m);
+    if (m.role === 'user' && images.length) {
+      messages.push({ role: 'user', content: [...(text ? [{ type: 'text' as const, text }] : []), ...images.map((f) => ({ type: 'image_url' as const, image_url: { url: dataUrl(f) } }))] });
+    } else messages.push({ role: m.role, content: text });
   }
 
   const body: Record<string, unknown> = {

@@ -10,9 +10,31 @@ export interface Usage {
   reasoningTokens?: number;
 }
 
+/** A file sent with a message. Its bytes are kept beside the chat, not in it. */
+export interface Attachment {
+  /** Names the file among the chat's files (ATTACHMENT_ID). */
+  id: string;
+  /** The file's name, without folders. */
+  name: string;
+  /** Its media type, such as image/png or text/plain. */
+  type: string;
+  size: number;
+  /** Pictures go to the model as pictures; text files as text. */
+  kind: 'image' | 'text';
+}
+
+/** A file to send with a message: its name, type and bytes in base64. */
+export interface AttachmentInput {
+  name: string;
+  type: string;
+  data: string;
+}
+
 export interface ChatMessage {
   role: Role;
   content: string;
+  /** Files sent with a user's message. */
+  attachments?: Attachment[];
   reasoning?: string;
   provider?: ProviderId;
   model?: string;
@@ -44,6 +66,8 @@ export interface ModelInfo {
   provider: ProviderId;
   /** Does the model support a thinking (reasoning) mode? */
   thinking?: boolean;
+  /** Can it read pictures? Unknown when not set. */
+  images?: boolean;
   note?: string;
 }
 

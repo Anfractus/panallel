@@ -5,6 +5,8 @@ import {
   LineSplitter,
   PROTOCOL,
   PROVIDER_ORDER,
+  ATTACH_LIMITS,
+  ATTACHMENT_ID,
   RpcErrorCode,
   isNonce,
   newNonce,
@@ -14,6 +16,7 @@ import {
   readToken,
   sameProof,
   serviceEndpoint,
+  type AttachmentInput,
   type Events,
   type ServiceStatus,
   type Settings,
@@ -25,6 +28,7 @@ import type { Credentials, ProviderId, StoredSettings } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
 import { listModels, providerStatus } from '../providers/index.js';
 import { CHAT_ID, Chats } from './chats.js';
+import { checkFiles, MAX_BASE64 } from '../core/files.js';
 import { errorLocation, log, rotateLog } from './log.js';
 
 /** With no app connected and nothing running, the service exits after this long. */
@@ -66,6 +70,16 @@ function str(v: unknown, name: string, max: number): string {
 function chatId(v: unknown): string {
   if (typeof v !== 'string' || !CHAT_ID.test(v)) throw invalid('Invalid chat id.');
   return v;
+}
+
+/** The files sent with a message, as given: checked further by `checkFiles`. */
+function attachmentInputs(v: unknown): AttachmentInput[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > ATTACH_LIMITS.files) throw invalid(`attachments must be a list of up to ${ATTACH_LIMITS.files} files.`);
+  return v.map((f) => {
+    const o = obj(f);
+    return { name: str(o.name, 'name', 1000), type: str(o.type, 'type', 200), data: str(o.data, 'data', MAX_BASE64) };
+  });
 }
 
 function providerId(v: unknown): ProviderId {
@@ -398,9 +412,15 @@ export class ChatService {
       const o = obj(p);
       const id = chatId(o.chatId);
       const text = str(o.text, 'text', MAX_TEXT);
-      if (!text.trim()) throw invalid('The message is empty.');
-      this.chats.send(id, text);
+      const files = checkFiles(attachmentInputs(o.attachments));
+      if (!text.trim() && !files.length) throw invalid('The message is empty.');
+      this.chats.send(id, text, files);
       return { chatId: id };
+    },
+    'chat.attachment': (p) => {
+      const o = obj(p);
+      if (typeof o.id !== 'string' || !ATTACHMENT_ID.test(o.id)) throw invalid('Invalid file id.');
+      return this.chats.attachment(chatId(o.chatId), o.id);
     },
     'chat.stop': (p) => ({ stopped: this.chats.stop(chatId(obj(p).chatId)) }),
     'chat.delete': (p) => {

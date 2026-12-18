@@ -80,6 +80,28 @@ test('The window may only ask for what it needs', () => {
   for (const v of [null, undefined, [], 'x', 3, Object.create(null), new Date()]) assert.throws(() => check.plainObject(v), check.BadRequest);
 });
 
+test('Files sent from the window are held to their number and size', () => {
+  assert.equal(check.chatMethod('chat.attachment'), 'chat.attachment');
+  const file = { name: 'a.png', type: 'image/png', data: 'iVBORw0KGgo=' };
+  const send = (attachments) => check.chatParams('chat.send', { chatId: 'c', text: 'x', attachments });
+  assert.deepEqual(send([file]).attachments, [file]);
+  assert.deepEqual(check.chatParams('chat.send', { chatId: 'c', text: 'x' }), { chatId: 'c', text: 'x' });
+  for (const bad of [
+    'not a list',
+    Array.from({ length: 9 }, () => file),
+    [{ ...file, data: 3 }],
+    [{ ...file, name: 'n'.repeat(1001) }],
+    [{ name: 'a.txt', type: 'text/plain' }],
+    [null],
+    // More than ten megabytes, in base64.
+    [{ ...file, data: 'A'.repeat(7_000_000) }, { ...file, data: 'A'.repeat(7_000_000) }],
+  ]) {
+    assert.throws(() => send(bad), check.BadRequest);
+  }
+  // Other requests are only checked to be plain objects here; the service checks the rest.
+  assert.throws(() => check.chatParams('chat.get', []), check.BadRequest);
+});
+
 test('Terminals, machines and sizes from the window are checked', () => {
   assert.equal(check.machine(undefined), undefined);
   assert.equal(check.machine(''), undefined);

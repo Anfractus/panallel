@@ -6,6 +6,7 @@
  * are sent, until `auth` succeeds. After that the connection receives every event.
  */
 import type {
+  AttachmentInput,
   Chat,
   ChatSummary,
   ModelInfo,
@@ -101,7 +102,9 @@ export interface Methods {
   'chat.list': { params: Empty; result: ChatSummary[] };
   'chat.get': { params: { id: string }; result: ChatSnapshot };
   /** Adds the message and starts the reply. A new id creates the chat. */
-  'chat.send': { params: { chatId: string; text: string }; result: { chatId: string } };
+  'chat.send': { params: { chatId: string; text: string; attachments?: AttachmentInput[] }; result: { chatId: string } };
+  /** A file sent with a message in the chat, in base64. */
+  'chat.attachment': { params: { chatId: string; id: string }; result: { type: string; data: string } };
   'chat.stop': { params: { chatId: string }; result: { stopped: boolean } };
   'chat.delete': { params: { id: string }; result: Empty };
   /** Tokens, replies and costs by day and model, counted from saved chats. Carries no text. */

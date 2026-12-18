@@ -2,10 +2,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { formatCost } from '@diptych/protocol/format.js';
 import { PROVIDERS } from '@diptych/protocol/providers.js';
-import type { Chat, ChatMessage, ProviderStatus, Settings } from '@diptych/protocol/types.js';
+import { ATTACH_LIMITS, formatBytes, isImageType } from '@diptych/protocol/attachments.js';
+import type { Attachment, AttachmentInput, Chat, ChatMessage, ProviderStatus, Settings } from '@diptych/protocol/types.js';
 import { api } from './api.js';
 import { shortCount } from './chats.js';
-import { BulbIcon, ChatIcon, ChevronRightIcon, CloseIcon, DownIcon, GlobeIcon, Logo, MicIcon, PlusIcon, QuoteIcon, StopIcon, UpIcon } from './icons.js';
+import { BulbIcon, ChatIcon, ChevronRightIcon, CloseIcon, DownIcon, DropIcon, FileIcon, GlobeIcon, Logo, MicIcon, PlusIcon, QuoteIcon, StopIcon, UpIcon } from './icons.js';
 import { Markdown } from './Markdown.js';
 import { ModelPicker } from './ModelMenu.js';
 import { Bar } from './titlebar.js';
@@ -17,9 +18,113 @@ interface Props {
   settings: Settings;
   providers: ProviderStatus[];
   connected: boolean;
-  onSend: (text: string) => Promise<boolean>;
+  onSend: (text: string, attachments?: AttachmentInput[]) => Promise<boolean>;
   onStop: () => void;
   onNotice: (text: string, tone: 'info' | 'ok' | 'error') => void;
+}
+
+/** A file waiting in the box to be sent. */
+interface Draft {
+  key: number;
+  name: string;
+  type: string;
+  size: number;
+  kind: 'image' | 'text';
+  /** The bytes, in base64. */
+  data: string;
+  /** A picture's preview. */
+  url?: string;
+}
+
+let draftKey = 0;
+
+function toBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** A file as a draft, or why it cannot be sent. The service checks it again. */
+async function readDraft(file: File): Promise<Draft | string> {
+  const image = isImageType(file.type);
+  if (!image && file.type.startsWith('image/')) return `${file.name}: only PNG, JPEG, WebP and GIF pictures can be sent.`;
+  const max = image ? ATTACH_LIMITS.imageBytes : ATTACH_LIMITS.textBytes;
+  if (file.size > max) return `${file.name} is larger than ${formatBytes(max)}.`;
+  const buf = await file.arrayBuffer();
+  if (!image) {
+    let text = '\0';
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+    } catch {
+      // not text
+    }
+    if (text.includes('\0')) return `${file.name} is not a picture or a text file.`;
+  }
+  return {
+    key: ++draftKey,
+    name: file.name,
+    type: image ? file.type : file.type || 'text/plain',
+    size: file.size,
+    kind: image ? 'image' : 'text',
+    data: toBase64(buf),
+    url: image ? URL.createObjectURL(file) : undefined,
+  };
+}
+
+/** Pictures of sent messages, read from the service once each. */
+const pictures = new Map<string, Promise<string>>();
+
+function pictureUrl(chatId: string, id: string): Promise<string> {
+  const key = `${chatId}/${id}`;
+  let url = pictures.get(key);
+  if (!url) {
+    url = api.chat.call('chat.attachment', { chatId, id }).then(({ type, data }) => {
+      const bin = atob(data);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return URL.createObjectURL(new Blob([bytes], { type }));
+    });
+    url.catch(() => pictures.delete(key));
+    pictures.set(key, url);
+  }
+  return url;
+}
+
+function SentPicture({ chatId, a }: { chatId: string; a: Attachment }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    let live = true;
+    pictureUrl(chatId, a.id).then(
+      (u) => live && setUrl(u),
+      () => live && setGone(true),
+    );
+    return () => {
+      live = false;
+    };
+  }, [chatId, a.id]);
+  if (gone) return <FileChip name={a.name} size={a.size} note="no longer available" />;
+  return <div className="sent-picture">{url ? <img src={url} alt={a.name} title={a.name} /> : null}</div>;
+}
+
+function FileChip({ name, size, note, onRemove }: { name: string; size: number; note?: string; onRemove?: () => void }) {
+  return (
+    <div className="file-chip" title={name}>
+      <span className="file-chip-icon">
+        <FileIcon size={15} />
+      </span>
+      <span className="file-chip-text">
+        <span className="file-chip-name">{name}</span>
+        <span className="file-chip-size">{note ?? formatBytes(size)}</span>
+      </span>
+      {onRemove ? (
+        <button type="button" className="draft-x" onClick={onRemove} aria-label={`Remove ${name}`} title="Remove">
+          <CloseIcon size={12} />
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 /** The longest piece of a reply that can be quoted. */
@@ -62,18 +167,23 @@ function Working({ text }: { text: string }) {
   );
 }
 
-function Message({ m, live, settings }: { m: ChatMessage; live: boolean; settings: Settings }) {
+function Message({ chatId, m, live, settings }: { chatId: string; m: ChatMessage; live: boolean; settings: Settings }) {
   if (m.role === 'user') {
     const { quote, text } = splitQuote(m.content);
     return (
       <div className="msg user">
+        {m.attachments?.length ? (
+          <div className="msg-files">
+            {m.attachments.map((a) => (a.kind === 'image' ? <SentPicture key={a.id} chatId={chatId} a={a} /> : <FileChip key={a.id} name={a.name} size={a.size} />))}
+          </div>
+        ) : null}
         {quote ? (
           <div className="bubble-quote">
             <QuoteIcon size={13} />
             <span>{quote}</span>
           </div>
         ) : null}
-        <div className="bubble">{text}</div>
+        {text ? <div className="bubble">{text}</div> : null}
       </div>
     );
   }
@@ -136,6 +246,11 @@ interface Picked {
 export function ChatView({ chat, streamingIndex, settings, providers, connected, onSend, onStop, onNotice }: Props) {
   const [draft, setDraft] = useState('');
   const [quote, setQuote] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  /** Files are being dragged over the chat. */
+  const [dropping, setDropping] = useState(false);
+  const dragDepth = useRef(0);
+  const picker = useRef<HTMLInputElement>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
   /** Scrolled up, away from the newest message. */
   const [away, setAway] = useState(false);
@@ -193,6 +308,44 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
     return () => document.removeEventListener('selectionchange', gone);
   }, []);
 
+  // Previews are let go with the view.
+  const draftsNow = useRef(drafts);
+  draftsNow.current = drafts;
+  useEffect(() => () => draftsNow.current.forEach((d) => d.url && URL.revokeObjectURL(d.url)), []);
+
+  const addFiles = async (files: File[]) => {
+    if (!files.length) return;
+    const room = ATTACH_LIMITS.files - draftsNow.current.length;
+    if (files.length > room) onNotice(`A message can carry up to ${ATTACH_LIMITS.files} files.`, 'error');
+    const added: Draft[] = [];
+    let total = draftsNow.current.reduce((n, d) => n + d.size, 0);
+    for (const file of files.slice(0, Math.max(0, room))) {
+      const d = await readDraft(file);
+      if (typeof d === 'string') {
+        onNotice(d, 'error');
+        continue;
+      }
+      if (total + d.size > ATTACH_LIMITS.totalBytes) {
+        if (d.url) URL.revokeObjectURL(d.url);
+        onNotice(`The files come to more than ${formatBytes(ATTACH_LIMITS.totalBytes)} together.`, 'error');
+        break;
+      }
+      total += d.size;
+      added.push(d);
+    }
+    if (added.length) setDrafts((old) => [...old, ...added]);
+    input.current?.focus();
+  };
+
+  const removeDraft = (key: number) =>
+    setDrafts((old) => {
+      const d = old.find((x) => x.key === key);
+      if (d?.url) URL.revokeObjectURL(d.url);
+      return old.filter((x) => x.key !== key);
+    });
+
+  const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes('Files');
+
   const toBottom = () => {
     const el = scroller.current;
     if (!el) return;
@@ -215,17 +368,46 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
 
   const send = async () => {
     const text = draft.trim();
-    if (!text || streaming) return;
+    if ((!text && !drafts.length) || streaming) return;
     pinned.current = true;
     setAway(false);
-    if (await onSend(quote ? withQuote(quote, text) : text)) {
+    const files = drafts.map(({ name, type, data }) => ({ name, type, data }));
+    if (await onSend(quote ? withQuote(quote, text).trimEnd() : text, files)) {
       setDraft('');
       setQuote(null);
+      drafts.forEach((d) => d.url && URL.revokeObjectURL(d.url));
+      setDrafts([]);
     }
   };
 
   return (
-    <main className="view chat" ref={view}>
+    <main
+      className="view chat"
+      ref={view}
+      onDragEnter={(e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        dragDepth.current++;
+        setDropping(true);
+      }}
+      onDragOver={(e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }}
+      onDragLeave={(e) => {
+        if (!hasFiles(e)) return;
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (!dragDepth.current) setDropping(false);
+      }}
+      onDrop={(e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        dragDepth.current = 0;
+        setDropping(false);
+        void addFiles([...e.dataTransfer.files]);
+      }}
+    >
       <Bar>
         <div className="crumbs">
           <ChatIcon className="crumb-icon" />
@@ -265,10 +447,19 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
               )}
             </div>
           ) : (
-            chat.messages.map((m, i) => <Message key={i} m={m} live={i === streamingIndex} settings={settings} />)
+            chat.messages.map((m, i) => <Message key={i} chatId={chat.id} m={m} live={i === streamingIndex} settings={settings} />)
           )}
         </div>
       </div>
+      {dropping ? (
+        <div className="drop-zone" aria-hidden="true">
+          <span className="drop-tile">
+            <DropIcon size={22} />
+          </span>
+          <strong>Drop files here</strong>
+          <span>PNG, JPEG, WebP or GIF pictures and text files, up to {ATTACH_LIMITS.files} at a time</span>
+        </div>
+      ) : null}
       {picked ? (
         <button
           type="button"
@@ -298,6 +489,22 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
                 </button>
               </div>
             ) : null}
+            {drafts.length ? (
+              <div className="drafts">
+                {drafts.map((d) =>
+                  d.kind === 'image' ? (
+                    <div className="draft-picture" key={d.key} title={d.name}>
+                      <img src={d.url} alt={d.name} />
+                      <button type="button" className="draft-x" onClick={() => removeDraft(d.key)} aria-label={`Remove ${d.name}`} title="Remove">
+                        <CloseIcon size={12} />
+                      </button>
+                    </div>
+                  ) : (
+                    <FileChip key={d.key} name={d.name} size={d.size} onRemove={() => removeDraft(d.key)} />
+                  ),
+                )}
+              </div>
+            ) : null}
             <textarea
               ref={input}
               rows={1}
@@ -306,6 +513,13 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
               aria-label="Message"
               disabled={!connected}
               onChange={(e) => setDraft(e.target.value)}
+              onPaste={(e) => {
+                const files = [...e.clipboardData.files];
+                // A copied picture is added; text that comes with one is pasted as text.
+                if (!files.length || e.clipboardData.getData('text/plain')) return;
+                e.preventDefault();
+                void addFiles(files);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
@@ -317,9 +531,21 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
               }}
             />
             <div className="box-row">
-              <Tool label="Add files and photos" soon>
+              <Tool label="Add pictures and text files" onClick={() => picker.current?.click()}>
                 <PlusIcon size={17} />
               </Tool>
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                aria-label="Add files"
+                onChange={(e) => {
+                  const files = [...(e.target.files ?? [])];
+                  e.target.value = '';
+                  void addFiles(files);
+                }}
+              />
               <ModelPicker settings={settings} providers={providers} onNotice={onNotice} />
               {meta.supportsThinking ? (
                 <Tool label={settings.thinking ? 'Thinking is on' : 'Thinking is off'} on={settings.thinking} onClick={toggleThinking}>
@@ -338,7 +564,7 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
                   <StopIcon size={14} />
                 </button>
               ) : (
-                <button type="button" className="send" onClick={() => void send()} disabled={!draft.trim() || !connected} title="Send (Enter)" aria-label="Send">
+                <button type="button" className="send" onClick={() => void send()} disabled={(!draft.trim() && !drafts.length) || !connected} title="Send (Enter)" aria-label="Send">
                   <UpIcon size={16} />
                 </button>
               )}

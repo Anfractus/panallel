@@ -247,6 +247,103 @@ test('Service: a reply can be stopped', async () => {
   assert.ok(!fs.existsSync(chatFile(id)));
 });
 
+/** A picture one pixel in size. */
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+test('Service: files go with a message, are kept beside the chat and reach the model', async () => {
+  const a = await connect();
+  const seen = record(a);
+  const finished = (id, from = 0) => until(() => seen.slice(from).find((e) => e.method === 'chat.updated' && e.params.chat.id === id && !e.params.streaming));
+  await a.call('settings.set', { patch: { provider: 'deepseek', model: 'deepseek-flash' } });
+  const id = newId();
+  const notes = 'line one\nline two';
+  await a.call('chat.send', {
+    chatId: id,
+    text: 'What is in these?',
+    attachments: [
+      { name: 'C:\\Users\\me\\dot.png', type: 'image/png', data: PNG },
+      { name: 'notes.md', type: '', data: Buffer.from(notes).toString('base64') },
+    ],
+  });
+  const done = await finished(id);
+  const asked = done.params.chat.messages[0];
+  assert.deepEqual(
+    asked.attachments.map(({ name, type, size, kind }) => ({ name, type, size, kind })),
+    [
+      { name: 'dot.png', type: 'image/png', size: Buffer.from(PNG, 'base64').length, kind: 'image' },
+      { name: 'notes.md', type: 'text/plain', size: notes.length, kind: 'text' },
+    ],
+  );
+  // Only names and sizes travel with the chat; the bytes stay in its folder.
+  assert.ok(!JSON.stringify(seen).includes(PNG));
+  assert.ok(!fs.readFileSync(chatFile(id), 'utf8').includes(PNG));
+  const folder = path.join(home, 'chats', `${id}.files`);
+  assert.equal(fs.readFileSync(path.join(folder, asked.attachments[0].id)).toString('base64'), PNG);
+  if (unix) assert.equal(fs.statSync(path.join(folder, asked.attachments[0].id)).mode & 0o777, 0o600);
+  assert.deepEqual(await a.call('chat.attachment', { chatId: id, id: asked.attachments[0].id }), { type: 'image/png', data: PNG });
+  await assert.rejects(a.call('chat.attachment', { chatId: id, id: '../../credentials' }), (e) => e.code === -32602);
+  await assert.rejects(a.call('chat.attachment', { chatId: id, id: '0123456789abcdef' }), /no longer available/);
+
+  // The model gets the picture as a picture and the text file as text, ahead of the words.
+  const sent = mock.state.lastDeepSeekBody.messages.at(-1).content;
+  assert.ok(Array.isArray(sent));
+  assert.deepEqual(sent[0], { type: 'text', text: '<file name="notes.md">\nline one\nline two\n</file>\n\nWhat is in these?' });
+  assert.deepEqual(sent[1], { type: 'image_url', image_url: { url: `data:image/png;base64,${PNG}` } });
+  assert.match(done.params.chat.messages[1].content, /You sent 1 picture\./);
+
+  // A model that cannot read pictures: refused before anything is added; earlier pictures are named instead.
+  await a.call('settings.set', { patch: { model: 'deepseek-v4-pro' } });
+  await assert.rejects(a.call('chat.send', { chatId: id, text: 'And this?', attachments: [{ name: 'b.png', type: 'image/png', data: PNG }] }), /cannot read pictures/);
+  assert.equal((await a.call('chat.get', { id })).chat.messages.length, 2);
+  let from = seen.length;
+  await a.call('chat.send', { chatId: id, text: 'Tell me more' });
+  await finished(id, from);
+  const firstAsked = mock.state.lastDeepSeekBody.messages.find((m) => m.role === 'user');
+  assert.equal(typeof firstAsked.content, 'string');
+  assert.match(firstAsked.content, /<\/file>\n\n\(A picture was attached here: dot\.png\)\n\nWhat is in these\?$/);
+  await a.call('settings.set', { patch: { model: 'deepseek-flash' } });
+
+  // Files alone, without words, make a message too, and name the chat.
+  const alone = newId();
+  from = seen.length;
+  await a.call('chat.send', { chatId: alone, text: '', attachments: [{ name: 'dot.png', type: 'image/png', data: PNG }] });
+  const aloneDone = await finished(alone, from);
+  assert.equal(aloneDone.params.chat.title, 'dot.png');
+  assert.equal(mock.state.lastDeepSeekBody.messages.at(-1).content.length, 1);
+
+  // OpenAI takes pictures as input_image parts.
+  await a.call('keys.set', { provider: 'openai', apiKey: 'sk-test-openai' });
+  await a.call('settings.set', { patch: { provider: 'openai', model: 'gpt-6.2-sol' } });
+  const viaOpenAi = newId();
+  from = seen.length;
+  await a.call('chat.send', { chatId: viaOpenAi, text: 'Look', attachments: [{ name: 'dot.png', type: 'image/png', data: PNG }] });
+  await finished(viaOpenAi, from);
+  assert.deepEqual(mock.state.lastResponsesBody.input.at(-1), {
+    role: 'user',
+    content: [
+      { type: 'input_text', text: 'Look' },
+      { type: 'input_image', image_url: `data:image/png;base64,${PNG}` },
+    ],
+  });
+  await a.call('settings.set', { patch: { provider: 'deepseek', model: 'deepseek-flash' } });
+
+  // Files that are not what they say, too many, or too big are refused, and nothing is kept.
+  const bad = (attachments, why) => assert.rejects(a.call('chat.send', { chatId: newId(), text: 'x', attachments }), why);
+  await bad([{ name: 'fake.png', type: 'image/png', data: Buffer.from('not a picture').toString('base64') }], /not the picture it says it is/);
+  await bad([{ name: 'a.bin', type: 'application/octet-stream', data: Buffer.from([0, 1, 2, 255]).toString('base64') }], /not a picture or a text file/);
+  await bad([{ name: 'a.svg', type: 'image/svg+xml', data: Buffer.from('<svg/>').toString('base64') }], /only PNG, JPEG, WebP and GIF/);
+  await bad([{ name: 'a.txt', type: 'text/plain', data: 'not base64!' }], /could not be read/);
+  await bad([{ name: 'big.txt', type: 'text/plain', data: Buffer.alloc(600 * 1024, 97).toString('base64') }], /larger than 512 KB/);
+  await bad(Array.from({ length: 9 }, (_, i) => ({ name: `${i}.txt`, type: 'text/plain', data: 'eA==' })), (e) => e.code === -32602);
+  await bad([{ name: 'a.txt', type: 'text/plain' }], (e) => e.code === -32602);
+
+  // Deleting a chat takes its files.
+  await a.call('chat.delete', { id });
+  await a.call('chat.delete', { id: alone });
+  await a.call('chat.delete', { id: viaOpenAi });
+  assert.ok(!fs.existsSync(folder));
+});
+
 test('Service: Sign in with ChatGPT runs in the service and keeps the tokens there', async () => {
   const a = await connect();
   const seen = record(a);

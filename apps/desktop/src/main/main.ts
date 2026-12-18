@@ -66,7 +66,8 @@ const CSP = [
   "script-src 'self'",
   // The terminal and React set styles as they draw.
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  // Pictures sent with messages are shown from blob: addresses the page makes.
+  "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "connect-src 'self'",
   "base-uri 'none'",

@@ -13,7 +13,7 @@ import type { Row, Sep } from '@diptych/client/files/tree.js';
 export const HISTORY_LINES = 10_000;
 
 /** Chat service methods the window may call. Keys, sign-in and stopping the service are not among them. */
-export const CHAT_METHODS = ['state.get', 'chat.list', 'chat.get', 'chat.send', 'chat.stop', 'chat.delete', 'settings.set', 'models.list', 'usage.summary'] as const;
+export const CHAT_METHODS = ['state.get', 'chat.list', 'chat.get', 'chat.send', 'chat.attachment', 'chat.stop', 'chat.delete', 'settings.set', 'models.list', 'usage.summary'] as const;
 export type ChatMethod = (typeof CHAT_METHODS)[number];
 
 /** Chat service events passed on to the window. */
