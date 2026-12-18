@@ -170,10 +170,12 @@ function files(req, reply, fail) {
   if (req.method === 'file.list') {
     const at = resolvePath(p.path);
     try {
-      const entries = fs.readdirSync(at, { withFileTypes: true }).map((d) => {
+      // An entry removed between the listing and its lstat (other tests share the
+      // temp folder) is left out, as it would be had it gone a moment sooner.
+      const entries = fs.readdirSync(at, { withFileTypes: true }).flatMap((d) => {
         const kind = d.isSymbolicLink() ? 'link' : d.isDirectory() ? 'folder' : d.isFile() ? 'file' : 'other';
-        const st = fs.lstatSync(path.join(at, d.name));
-        return { name: d.name, kind, size: st.size, modified: Math.floor(st.mtimeMs) };
+        const st = fs.lstatSync(path.join(at, d.name), { throwIfNoEntry: false });
+        return st ? [{ name: d.name, kind, size: st.size, modified: Math.floor(st.mtimeMs) }] : [];
       });
       return reply({ path: at, entries });
     } catch (err) {

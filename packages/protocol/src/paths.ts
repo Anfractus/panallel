@@ -13,6 +13,8 @@ export const paths = {
   settings: path.join(base, 'settings.json'),
   credentials: path.join(base, 'credentials.json'),
   chats: path.join(base, 'chats'),
+  /** Installed extensions, each in its own folder, and the list of them. */
+  extensions: path.join(base, 'extensions'),
   /** Secret that apps and the service use to prove themselves to each other. Only this user can read it. */
   serviceToken: path.join(base, 'service-token'),
   serviceLog: path.join(base, 'service.log'),

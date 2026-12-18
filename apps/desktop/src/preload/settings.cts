@@ -29,10 +29,10 @@ const api: SettingsApi = {
       ipcRenderer.removeListener('settings:page', handler);
     };
   },
-  setKey: (provider, key) => invoke('settings:key', provider, key),
-  signIn: () => invoke('settings:sign-in'),
+  setKey: (extension, key) => invoke('settings:key', extension, key),
+  signIn: (extension) => invoke('settings:sign-in', extension),
   cancelSignIn: () => invoke('settings:cancel-sign-in'),
-  signOut: () => invoke('settings:sign-out'),
+  signOut: (extension) => invoke('settings:sign-out', extension),
   save: (patch) => invoke('settings:save', patch),
   usage: () => invoke('settings:usage'),
   openLink: (url) => ipcRenderer.send('settings:open-link', url),

@@ -3,8 +3,8 @@
 // ever ran something it should not, it still could only ask for these.
 import type { TermRef } from '@diptych/client/terminal/link.js';
 import { ATTACH_LIMITS } from '@diptych/protocol/attachments.js';
-import { isKeyProvider } from '@diptych/protocol/providers.js';
-import { CHAT_METHODS, FILES_ACTIONS, SETTINGS_PAGES, type ChatMethod, type FilesAction, type FilesKind, type KeyProvider, type PreferencesPatch, type SettingsPageId, type WindowTheme } from '../shared/api.js';
+import { EXTENSION_ID } from '@diptych/protocol/extension.js';
+import { CHAT_METHODS, FILES_ACTIONS, SETTINGS_PAGES, type ChatMethod, type FilesAction, type FilesKind, type PreferencesPatch, type SettingsPageId, type WindowTheme } from '../shared/api.js';
 
 /** The same rule diptych-core has for machine names. */
 const MACHINE = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -120,9 +120,10 @@ export function webLink(v: unknown): string | undefined {
 
 // ---------- The settings ----------
 
-export function keyProvider(v: unknown): KeyProvider {
-  if (isKeyProvider(v)) return v;
-  throw new BadRequest('Bad provider.');
+/** An extension's id, such as anfractus.claude. */
+export function extensionId(v: unknown): string {
+  if (typeof v === 'string' && EXTENSION_ID.test(v)) return v;
+  throw new BadRequest('Bad extension.');
 }
 
 /** A key as typed or pasted: one line, no spaces. Nothing here shows it, logs it or puts it in a message. */

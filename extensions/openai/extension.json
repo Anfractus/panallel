@@ -1,0 +1,17 @@
+{
+  "id": "anfractus.openai",
+  "name": "OpenAI",
+  "version": "1.0.0",
+  "publisher": "Anfractus",
+  "description": "OpenAI's GPT models with an API key, pay as you go. New models show up as soon as your account can use them.",
+  "license": "AGPL-3.0-only",
+  "main": "main.mjs",
+  "protocol": 1,
+  "provider": {
+    "mark": "O",
+    "billing": "api",
+    "auth": { "type": "apiKey", "keyUrl": "https://platform.openai.com/api-keys" },
+    "thinking": false
+  },
+  "env": ["DIPTYCH_OPENAI_BASE_URL"]
+}

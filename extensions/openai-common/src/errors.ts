@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import { ProviderError } from '../core/types.js';
+import { ExtensionError } from '@diptych/extension';
 
 /** Friendly messages for error codes returned when using a ChatGPT plan. */
 const PLAN_ERRORS: Record<string, string> = {
@@ -23,24 +23,25 @@ export function planErrorMessage(code?: string, param?: string): string | undefi
   return param && code === 'subscription_sharing_unsupported_capability' ? `${base} (${param})` : base;
 }
 
-export function toProviderError(err: unknown, label: string): ProviderError {
-  if (err instanceof ProviderError) return err;
+/** A message for the person, from what the OpenAI library threw. It never holds the key. */
+export function toExtensionError(err: unknown, label: string): ExtensionError {
+  if (err instanceof ExtensionError) return err;
   if (err instanceof OpenAI.APIUserAbortError || (err as any)?.name === 'AbortError') {
-    return new ProviderError('Stopped.', 'aborted');
+    return new ExtensionError('Stopped.', 'aborted');
   }
   if (err instanceof OpenAI.APIError) {
     const e: any = err;
     const code: string | undefined = e.code ?? e.error?.code ?? e.error?.error?.code;
     const plan = planErrorMessage(code, e.param ?? e.error?.param);
-    if (plan) return new ProviderError(plan, code, err.status);
-    if (err.status === 401) return new ProviderError(`${label}: the API key is invalid or not authorized (401).`, code, 401);
-    if (err.status === 402) return new ProviderError(`${label}: insufficient balance (402). Add credit in your dashboard.`, code, 402);
-    if (err.status === 429) return new ProviderError(`${label}: rate limit reached (429). Wait a moment and try again.`, code, 429);
+    if (plan) return new ExtensionError(plan, code);
+    if (err.status === 401) return new ExtensionError(`${label}: the API key is invalid or not authorized (401).`, code);
+    if (err.status === 402) return new ExtensionError(`${label}: insufficient balance (402). Add credit in your dashboard.`, code);
+    if (err.status === 429) return new ExtensionError(`${label}: rate limit reached (429). Wait a moment and try again.`, code);
     const detail = e.error?.message ?? e.message ?? 'unknown error';
-    return new ProviderError(`${label} error${err.status ? ` (${err.status})` : ''}: ${detail}`, code, err.status);
+    return new ExtensionError(`${label} error${err.status ? ` (${err.status})` : ''}: ${detail}`, code);
   }
   if ((err as any)?.cause?.code === 'ENOTFOUND' || (err as any)?.code === 'ECONNREFUSED') {
-    return new ProviderError(`${label}: could not reach the server. Check your internet connection.`, 'network');
+    return new ExtensionError(`${label}: could not reach the server. Check your internet connection.`, 'network');
   }
-  return new ProviderError(`${label}: ${(err as Error)?.message ?? String(err)}`);
+  return new ExtensionError(`${label}: ${(err as Error)?.message ?? String(err)}`);
 }

@@ -1,0 +1,11 @@
+{
+  "name": "@diptych/ext-example",
+  "version": "1.0.0",
+  "description": "An example extension for Diptych",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@diptych/extension": "0.1.0"
+  }
+}

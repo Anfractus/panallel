@@ -70,6 +70,12 @@ async function raw() {
 }
 
 const chatFile = (id) => path.join(home, 'chats', `${id}.json`);
+const built = (name) => fileURLToPath(new URL(`../extensions/${name}/dist`, import.meta.url));
+const DEEPSEEK = 'anfractus.deepseek';
+const CHATGPT = 'anfractus.chatgpt';
+const OPENAI = 'anfractus.openai';
+const CLAUDE = 'anfractus.claude';
+const ECHO = 'anfractus.example';
 let n = 0;
 const newId = () => `test-${Date.now().toString(36)}-${n++}`;
 
@@ -131,17 +137,48 @@ test('Service: answers nothing before hello and auth, and rejects a wrong proof'
   assert.ok(!wrong.lines.some((l) => l.method), 'no events before auth');
 });
 
+test('Service: starts with no AI models; extensions are added from folders and removed', async () => {
+  const client = await connect();
+  const events = record(client);
+  const first = await client.call('state.get', {});
+  assert.deepEqual(first.extensions, []);
+  assert.deepEqual([first.settings.provider, first.settings.model], ['', '']);
+  await assert.rejects(client.call('chat.send', { chatId: newId(), text: 'Hello?' }), /Add an AI model in Extensions to start chatting./);
+  for (const name of ['deepseek', 'chatgpt', 'openai', 'claude', 'example']) await client.call('extensions.addLocal', { path: built(name) });
+  const list = await client.call('extensions.list', {});
+  assert.deepEqual(list.map((e) => e.id).sort(), [CHATGPT, CLAUDE, DEEPSEEK, ECHO, OPENAI].sort());
+  await until(() => events.some((e) => e.method === 'extensions.updated' && e.params.extensions.length === 5));
+  await assert.rejects(client.call('extensions.addLocal', { path: 'not/absolute' }), /full path/);
+  await assert.rejects(client.call('extensions.remove', { id: '../x' }), (e) => e.code === -32602);
+  await assert.rejects(client.call('keys.set', { extension: 'deepseek', apiKey: 'x' }), (e) => e.code === -32602);
+  // Chats may use only an extension that is there.
+  await assert.rejects(client.call('settings.set', { patch: { provider: 'someone.else', model: 'x' } }), (e) => e.code === -32602);
+
+  // The example answers without a key; once removed, its chats say so.
+  await client.call('settings.set', { patch: { provider: ECHO, model: 'echo' } });
+  const id = newId();
+  await client.call('chat.send', { chatId: id, text: 'say this back' });
+  const done = await until(() => events.find((e) => e.method === 'chat.updated' && e.params.chat.id === id && !e.params.streaming));
+  assert.deepEqual([done.params.chat.messages[1].content, done.params.chat.messages[1].provider], ['say this back', ECHO]);
+  assert.equal((await client.call('extensions.remove', { id: ECHO })).length, 4);
+  await assert.rejects(client.call('chat.send', { chatId: id, text: 'again' }), /is not installed. Add it in Extensions to keep chatting./);
+  await client.call('chat.delete', { id });
+  await client.call('extensions.addLocal', { path: built('example') });
+});
+
 test('Service: keys are stored but never sent back', async () => {
   const client = await connect();
   const events = record(client);
   const before = await client.call('state.get', {});
-  assert.equal(before.providers.find((p) => p.id === 'deepseek').configured, false);
-  const list = await client.call('keys.set', { provider: 'deepseek', apiKey: '  sk-test-deepseek ' });
-  assert.equal(list.find((p) => p.id === 'deepseek').configured, true);
+  assert.equal(before.extensions.find((e) => e.id === DEEPSEEK).status.configured, false);
+  await client.call('settings.set', { patch: { provider: DEEPSEEK, model: 'deepseek-flash' } });
+  await assert.rejects(client.call('chat.send', { chatId: newId(), text: 'Hello?' }), /DeepSeek needs your API key. Add it in Settings, or type \/key deepseek./);
+  const list = await client.call('keys.set', { extension: DEEPSEEK, apiKey: '  sk-test-deepseek ' });
+  assert.equal(list.find((e) => e.id === DEEPSEEK).status.configured, true);
   const creds = JSON.parse(fs.readFileSync(path.join(home, 'credentials.json'), 'utf8'));
-  assert.equal(creds.deepseek.apiKey, 'sk-test-deepseek');
+  assert.equal(creds.extensions[DEEPSEEK].secrets.apiKey, 'sk-test-deepseek');
   if (unix) assert.equal(fs.statSync(path.join(home, 'credentials.json')).mode & 0o777, 0o600);
-  await until(() => events.some((e) => e.method === 'providers.updated'));
+  await until(() => events.some((e) => e.method === 'extensions.updated' && e.params.extensions.find((x) => x.id === DEEPSEEK).status.configured));
   const after = await client.call('state.get', {});
   assert.ok(!JSON.stringify([events, list, after]).includes('sk-test'));
 });
@@ -156,7 +193,7 @@ test('Service: settings are checked, saved and shared with every app', async () 
   await until(() => seen.some((e) => e.method === 'settings.updated' && e.params.settings.currency?.code === 'EUR'));
   const saved = JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8'));
   assert.equal(saved.thinking, false);
-  assert.match(saved.hostId, /^urn:uuid:/);
+  assert.equal(saved.provider, DEEPSEEK);
   const cleared = await a.call('settings.set', { patch: { thinking: true, currency: null } });
   assert.equal(cleared.currency, undefined);
   assert.equal((await a.call('settings.set', { patch: { budget: 25 } })).budget, 25);
@@ -193,7 +230,7 @@ test('Service: a reply streams to every app in order and is saved', async () => 
   // Usage is counted from saved replies: numbers only, no text.
   const usage = await a.call('usage.summary', {});
   assert.match(usage.today, /^\d{4}-\d{2}-\d{2}$/);
-  const row = usage.rows.find((r) => r.day === usage.today && r.provider === 'deepseek' && r.model === 'deepseek-flash');
+  const row = usage.rows.find((r) => r.day === usage.today && r.provider === DEEPSEEK && r.model === 'deepseek-flash');
   assert.ok(row && row.replies >= 1 && row.inputTokens >= 1200 && row.outputTokens >= 350 && row.costUsd > 0, JSON.stringify(usage));
   assert.deepEqual(Object.keys(row).sort(), ['costUsd', 'day', 'inputTokens', 'model', 'outputTokens', 'provider', 'replies']);
   assert.ok(!JSON.stringify(usage).includes('Hello there'));
@@ -255,7 +292,7 @@ test('Service: files go with a message, are kept beside the chat and reach the m
   const a = await connect();
   const seen = record(a);
   const finished = (id, from = 0) => until(() => seen.slice(from).find((e) => e.method === 'chat.updated' && e.params.chat.id === id && !e.params.streaming));
-  await a.call('settings.set', { patch: { provider: 'deepseek', model: 'deepseek-flash' } });
+  await a.call('settings.set', { patch: { provider: DEEPSEEK, model: 'deepseek-flash' } });
   const id = newId();
   const notes = 'line one\nline two';
   await a.call('chat.send', {
@@ -313,8 +350,8 @@ test('Service: files go with a message, are kept beside the chat and reach the m
   assert.equal(mock.state.lastDeepSeekBody.messages.at(-1).content.length, 1);
 
   // OpenAI takes pictures as input_image parts.
-  await a.call('keys.set', { provider: 'openai', apiKey: 'sk-test-openai' });
-  await a.call('settings.set', { patch: { provider: 'openai', model: 'gpt-6.2-sol' } });
+  await a.call('keys.set', { extension: OPENAI, apiKey: 'sk-test-openai' });
+  await a.call('settings.set', { patch: { provider: OPENAI, model: 'gpt-6.2-sol' } });
   const viaOpenAi = newId();
   from = seen.length;
   await a.call('chat.send', { chatId: viaOpenAi, text: 'Look', attachments: [{ name: 'dot.png', type: 'image/png', data: PNG }] });
@@ -326,7 +363,7 @@ test('Service: files go with a message, are kept beside the chat and reach the m
       { type: 'input_image', image_url: `data:image/png;base64,${PNG}` },
     ],
   });
-  await a.call('settings.set', { patch: { provider: 'deepseek', model: 'deepseek-flash' } });
+  await a.call('settings.set', { patch: { provider: DEEPSEEK, model: 'deepseek-flash' } });
 
   // Files that are not what they say, too many, or too big are refused, and nothing is kept.
   const bad = (attachments, why) => assert.rejects(a.call('chat.send', { chatId: newId(), text: 'x', attachments }), why);
@@ -348,12 +385,12 @@ test('Service: files go with a message, are kept beside the chat and reach the m
 test('Service: a Claude key is kept and never sent back; Claude answers, another model can take over, a declined answer says so', async () => {
   const a = await connect();
   const seen = record(a);
-  const list = await a.call('keys.set', { provider: 'claude', apiKey: 'sk-ant-test' });
-  assert.equal(list.find((p) => p.id === 'claude').configured, true);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'credentials.json'), 'utf8')).claude.apiKey, 'sk-ant-test');
-  assert.equal((await a.call('models.list', { provider: 'claude' }))[0].id, 'claude-opus-5-5');
+  const list = await a.call('keys.set', { extension: CLAUDE, apiKey: 'sk-ant-test' });
+  assert.equal(list.find((e) => e.id === CLAUDE).status.configured, true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'credentials.json'), 'utf8')).extensions[CLAUDE].secrets.apiKey, 'sk-ant-test');
+  assert.equal((await a.call('models.list', { extension: CLAUDE }))[0].id, 'claude-opus-5-5');
   const before = (await a.call('state.get', {})).settings;
-  await a.call('settings.set', { patch: { provider: 'claude', model: 'claude-opus-5-5' } });
+  await a.call('settings.set', { patch: { provider: CLAUDE, model: 'claude-opus-5-5' } });
   const reply = async (text) => {
     const id = newId();
     await a.call('chat.send', { chatId: id, text });
@@ -362,7 +399,7 @@ test('Service: a Claude key is kept and never sent back; Claude answers, another
   };
   try {
     const answered = await reply('Hello Claude');
-    assert.deepEqual([answered.provider, answered.model, answered.error], ['claude', 'claude-opus-5-5', undefined]);
+    assert.deepEqual([answered.provider, answered.model, answered.error], [CLAUDE, 'claude-opus-5-5', undefined]);
     assert.match(answered.content, /Hello from \*\*claude-opus-5-5/);
     assert.ok(answered.costUsd > 0 && answered.usage.cachedInputTokens === 2000);
     // Opus 5.5 declines and Opus 4.8 answers: the reply names the model that wrote it.
@@ -380,23 +417,23 @@ test('Service: a Claude key is kept and never sent back; Claude answers, another
 test('Service: Sign in with ChatGPT runs in the service and keeps the tokens there', async () => {
   const a = await connect();
   const seen = record(a);
-  const { url } = await a.call('login.start', { provider: 'chatgpt' });
+  const { url } = await a.call('login.start', { extension: CHATGPT });
   assert.match(new URL(url).searchParams.get('redirect_uri'), /^http:\/\/127\.0\.0\.1:\d+\/auth\/callback$/);
   // Instead of a browser: open the authorize URL and follow the redirect to the callback.
   const r = await fetch(url, { redirect: 'manual' });
   await fetch(r.headers.get('location'));
   const fin = await until(() => seen.find((e) => e.method === 'login.finished'));
-  assert.deepEqual(fin.params, { ok: true, email: 'user@example.com', planUsage: true });
-  const chatgpt = (await a.call('state.get', {})).providers.find((p) => p.id === 'chatgpt');
-  assert.deepEqual(chatgpt, { id: 'chatgpt', configured: true, email: 'user@example.com', planUsage: true });
-  const models = await a.call('models.list', { provider: 'chatgpt' });
+  assert.deepEqual(fin.params, { extension: CHATGPT, ok: true, account: 'user@example.com' });
+  const chatgpt = (await a.call('state.get', {})).extensions.find((e) => e.id === CHATGPT);
+  assert.deepEqual(chatgpt.status, { configured: true, account: 'user@example.com', detail: 'Plan usage is on.' });
+  const models = await a.call('models.list', { extension: CHATGPT });
   assert.deepEqual(models.map((m) => m.id), ['gpt-6.2-sol', 'gpt-6.1-sol']);
-  const rec = JSON.parse(fs.readFileSync(path.join(home, 'credentials.json'), 'utf8')).chatgpt;
+  const rec = JSON.parse(fs.readFileSync(path.join(home, 'credentials.json'), 'utf8')).extensions[CHATGPT].secrets;
   const traffic = JSON.stringify(seen);
   for (const secret of [rec.access_token, rec.refresh_token, rec.id_token]) assert.ok(!traffic.includes(secret));
-  assert.deepEqual(await a.call('logout', { provider: 'chatgpt' }), { revoked: true });
-  const after = (await a.call('state.get', {})).providers.find((p) => p.id === 'chatgpt');
-  assert.equal(after.configured, false);
+  assert.deepEqual(await a.call('logout', { extension: CHATGPT }), { revoked: true });
+  const after = (await a.call('state.get', {})).extensions.find((e) => e.id === CHATGPT);
+  assert.equal(after.status.configured, false);
 });
 
 test('Service: stops when asked, reports damaged files, and exits when idle', async () => {

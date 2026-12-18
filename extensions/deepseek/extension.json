@@ -1,0 +1,17 @@
+{
+  "id": "anfractus.deepseek",
+  "name": "DeepSeek",
+  "version": "1.0.0",
+  "publisher": "Anfractus",
+  "description": "DeepSeek's models, V4.1 Flash and V4 Pro, with thinking and pictures. Pay as you go with an API key; every reply shows what it cost.",
+  "license": "AGPL-3.0-only",
+  "main": "main.mjs",
+  "protocol": 1,
+  "provider": {
+    "mark": "D",
+    "billing": "api",
+    "auth": { "type": "apiKey", "keyUrl": "https://platform.deepseek.com/api_keys" },
+    "thinking": true
+  },
+  "env": ["DIPTYCH_DEEPSEEK_BASE_URL"]
+}

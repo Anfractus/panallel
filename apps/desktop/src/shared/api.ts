@@ -2,7 +2,7 @@
 // window has no Node: it reaches the chat service and diptych-core only
 // through this, and the main process checks every request.
 import type { Events, Methods } from '@diptych/protocol/rpc.js';
-import type { KeyProviderId, ProviderStatus, Settings, SettingsPatch, UsageSummary } from '@diptych/protocol/types.js';
+import type { ExtensionInfo, Settings, SettingsPatch, UsageSummary } from '@diptych/protocol/types.js';
 import type { LinkState, Term, TermRef } from '@diptych/client/terminal/link.js';
 import type { Preview } from '@diptych/client/files/browser.js';
 import type { DiffView } from '@diptych/client/files/changes.js';
@@ -17,7 +17,7 @@ export const CHAT_METHODS = ['state.get', 'chat.list', 'chat.get', 'chat.send', 
 export type ChatMethod = (typeof CHAT_METHODS)[number];
 
 /** Chat service events passed on to the window. */
-export const CHAT_EVENTS = ['chat.updated', 'chat.delta', 'chat.deleted', 'settings.updated', 'providers.updated', 'warning'] as const;
+export const CHAT_EVENTS = ['chat.updated', 'chat.delta', 'chat.deleted', 'settings.updated', 'extensions.updated', 'warning'] as const;
 export type ChatEventName = (typeof CHAT_EVENTS)[number];
 export type ChatEvent = { [E in ChatEventName]: { event: E; params: Events[E] } }[ChatEventName];
 
@@ -192,17 +192,15 @@ export interface DiptychApi {
   setWindowTheme(theme: WindowTheme): void;
 }
 
-/** Providers set up with a key. */
-export type KeyProvider = KeyProviderId;
-
 /** What the settings window may change besides keys and sign-in. */
 export type PreferencesPatch = Pick<SettingsPatch, 'systemPrompt' | 'effort' | 'currency' | 'budget'>;
 
 export interface AccountsState {
-  providers: ProviderStatus[];
+  /** The extensions added: what each is and whether it is set up. No keys. */
+  extensions: ExtensionInfo[];
   settings: Settings;
-  /** A ChatGPT sign-in is waiting for the browser. */
-  signingIn: boolean;
+  /** The extension whose sign-in is waiting for the browser, if any. */
+  signingIn: string | null;
   /** The app's version. */
   version: string;
 }
@@ -226,10 +224,10 @@ export interface SettingsApi {
   /** The app asked for a page of the window, already open. */
   onPage(fn: (page: SettingsPageId) => void): () => void;
   /** Saves a key. It goes to the service once and is never sent back. Answers with what to tell the user. */
-  setKey(provider: KeyProvider, key: string): Promise<string>;
-  signIn(): Promise<SignInResult>;
+  setKey(extension: string, key: string): Promise<string>;
+  signIn(extension: string): Promise<SignInResult>;
   cancelSignIn(): Promise<void>;
-  signOut(): Promise<string>;
+  signOut(extension: string): Promise<string>;
   save(patch: PreferencesPatch): Promise<Settings>;
   /** Tokens, replies and costs by day and model, counted from saved chats. No text. */
   usage(): Promise<UsageSummary>;

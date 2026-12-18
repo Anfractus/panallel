@@ -1,9 +1,9 @@
-import { PROVIDERS, type ChatSnapshot, type ChatSummary, type Events, type UsageRow, type UsageSummary } from '@diptych/protocol';
+import { providerLook, type ChatSnapshot, type ChatSummary, type Events, type UsageRow, type UsageSummary } from '@diptych/protocol';
 import { deleteChat, listChats, saveChat, titleFrom } from '../core/store.js';
 import { deleteFiles, readFile, requestFiles, saveFiles, type NewFile } from '../core/files.js';
-import type { Chat, ChatMessage, Credentials, ProviderId, StoredSettings, StreamRequest } from '../core/types.js';
+import type { Chat, ChatMessage, ProviderId, StoredSettings, StreamRequest } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
-import { imageSupport, isConfigured, streamChat } from '../providers/index.js';
+import type { Extensions } from '../extensions/registry.js';
 
 /** Chat ids are also file names, so only safe characters are allowed. */
 export const CHAT_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -24,8 +24,7 @@ interface Active {
 export interface ChatDeps {
   emit<E extends keyof Events>(event: E, params: Events[E]): void;
   settings(): StoredSettings;
-  creds(): Credentials;
-  saveCreds(c: Credentials): void;
+  extensions: Extensions;
   /** Called when a reply starts or ends. */
   onBusyChange(): void;
   warn(message: string): void;
@@ -108,21 +107,23 @@ export class Chats {
     return { type: meta.type, data: data.toString('base64') };
   }
 
-  send(id: string, text: string, files: NewFile[] = []): void {
-    if (this.active.has(id)) {
-      throw new ProviderError('A reply is still being written in this chat. Stop it or wait for it to finish.', 'busy');
-    }
+  async send(id: string, text: string, files: NewFile[] = []): Promise<void> {
+    const busy = () => {
+      if (this.active.has(id)) throw new ProviderError('A reply is still being written in this chat. Stop it or wait for it to finish.', 'busy');
+    };
+    busy();
     const settings = this.deps.settings();
     const provider: ProviderId = settings.provider;
-    const meta = PROVIDERS[provider];
-    if (!isConfigured(provider, this.deps.creds())) {
-      throw new ProviderError(`${meta.label} is not set up. Type ${meta.setupCmd} to get started (${meta.setupWhere}).`, 'not_configured');
-    }
-    if (files.some((f) => f.meta.kind === 'image')) {
-      const support = imageSupport(provider, settings.model);
-      if (support.images === false) {
-        throw new ProviderError(`${support.label} cannot read pictures. Choose a model that can, or send the message without them.`, 'no_images');
-      }
+    const exts = this.deps.extensions;
+    if (!provider) throw new ProviderError('Add an AI model in Extensions to start chatting.', 'no_provider');
+    const ext = exts.find(provider);
+    if (!ext) throw new ProviderError(`${providerLook(provider, []).name} is not installed. Add it in Extensions to keep chatting.`, 'not_installed');
+    if (!exts.status(ext).configured) throw new ProviderError(exts.setupHint(ext), 'not_configured');
+    if (!settings.model) throw new ProviderError('Choose a model in the model menu first.', 'no_model');
+    const model = await exts.modelInfo(provider, settings.model);
+    busy();
+    if (model?.images === false && files.some((f) => f.meta.kind === 'image')) {
+      throw new ProviderError(`${model.label} cannot read pictures. Choose a model that can, or send the message without them.`, 'no_images');
     }
     const now = new Date().toISOString();
     const title = titleFrom(text.trim() ? text : (files[0]?.meta.name ?? ''));
@@ -144,11 +145,11 @@ export class Chats {
     this.active.set(id, act);
     this.deps.onBusyChange();
     this.deps.emit('chat.updated', { chat, streaming: { index, seq: 0 } });
-    act.done = this.run(chat, reply, act, provider, {
+    act.done = this.run(chat, reply, act, provider, model?.images !== false, {
       model: settings.model,
       messages: chat.messages.slice(0, index).map((m) => (m.attachments?.length ? { ...m, files: requestFiles(id, m.attachments) } : m)),
       system: settings.systemPrompt || undefined,
-      thinking: settings.thinking && meta.supportsThinking,
+      thinking: settings.thinking && (model?.thinking ?? ext.manifest.provider.thinking),
       effort: settings.effort,
     });
   }
@@ -185,10 +186,10 @@ export class Chats {
     this.deps.emit('chat.delta', delta);
   }
 
-  private async run(chat: Chat, reply: ChatMessage, act: Active, provider: ProviderId, req: StreamRequest): Promise<void> {
+  private async run(chat: Chat, reply: ChatMessage, act: Active, provider: ProviderId, images: boolean, req: StreamRequest): Promise<void> {
     const timer = setInterval(() => this.flush(chat.id, act), FLUSH_MS);
     try {
-      const events = streamChat(provider, this.deps.creds(), (c) => this.deps.saveCreds(c), req, act.ctrl.signal);
+      const events = this.deps.extensions.stream(provider, req, images, act.ctrl.signal);
       for await (const ev of events) {
         if (ev.type === 'text') {
           reply.content += ev.text;
@@ -202,7 +203,7 @@ export class Chats {
           if (ev.model) reply.model = ev.model;
         }
       }
-      // The SDK ends a stopped stream quietly instead of throwing.
+      // An extension may end a stopped reply quietly instead of failing.
       if (act.ctrl.signal.aborted) reply.error = 'Stopped.';
     } catch (err) {
       const e = err as ProviderError;

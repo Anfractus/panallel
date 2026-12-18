@@ -123,7 +123,7 @@ const chat = new ChatBridge(
   {
     event: (e) => {
       send('chat:event', e);
-      if (e.event === 'providers.updated' || e.event === 'settings.updated') pushAccounts();
+      if (e.event === 'extensions.updated' || e.event === 'settings.updated') pushAccounts();
     },
     status: (s) => {
       send('chat:status', s);
@@ -329,10 +329,10 @@ function registerRequests(): void {
 
   // The settings page, and nothing else.
   handle('settings:state', () => accounts.state(), fromSettings);
-  handle('settings:key', (provider, key) => accounts.setKey(check.keyProvider(provider), check.apiKey(key)), fromSettings);
-  handle('settings:sign-in', () => accounts.signIn(), fromSettings);
+  handle('settings:key', (extension, key) => accounts.setKey(check.extensionId(extension), check.apiKey(key)), fromSettings);
+  handle('settings:sign-in', (extension) => accounts.signIn(check.extensionId(extension)), fromSettings);
   handle('settings:cancel-sign-in', () => accounts.cancelSignIn(), fromSettings);
-  handle('settings:sign-out', () => accounts.signOut(), fromSettings);
+  handle('settings:sign-out', (extension) => accounts.signOut(check.extensionId(extension)), fromSettings);
   handle('settings:save', (patch) => accounts.save(check.preferencesPatch(patch)), fromSettings);
   handle('settings:usage', () => accounts.usage(), fromSettings);
   listen('settings:open-link', (url) => openExternal(url), fromSettings);

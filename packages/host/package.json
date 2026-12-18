@@ -13,9 +13,6 @@
     "./main": "./dist/main.js"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.23.0",
-    "@diptych/protocol": "0.1.0",
-    "jose": "^6.3.1",
-    "openai": "^7.74.0"
+    "@diptych/protocol": "0.1.0"
   }
 }

@@ -1,7 +1,6 @@
 // The overview's charts, drawn by hand: a calendar of days, a line over days
 // and bars by model. Text stays the page's own size at any window width.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { PROVIDERS } from '@diptych/protocol/providers.js';
 import { CheckIcon, ChevronDownIcon } from './icons.js';
 import { MONTHS, addDays, axis, axisLabel, compact, monthIndex, shortDate, shown, usd, weekday, weekdayName, type Metric, type ModelTotals, type Totals } from './usage.js';
 
@@ -236,11 +235,9 @@ export function LineChart({ points, metric, guide }: { points: Point[]; metric: 
 
 const MAX_BARS = 6;
 
-function initial(m: ModelTotals | { provider?: undefined }): string {
-  return m.provider ? PROVIDERS[m.provider].mark : '+';
-}
-
-export function BarChart({ items, metric }: { items: ModelTotals[]; metric: Metric }) {
+/** Draws one bar for each model, with its provider's letter (`markOf`) on it. */
+export function BarChart({ items, metric, markOf }: { items: ModelTotals[]; metric: Metric; markOf: (provider: string) => string }) {
+  const initial = (m: ModelTotals | { provider?: undefined }) => (m.provider ? markOf(m.provider) : '+');
   let bars: (ModelTotals | (Totals & { model: string; provider?: undefined }))[] = items.slice(0, MAX_BARS);
   if (items.length > MAX_BARS) {
     const rest = items.slice(MAX_BARS - 1);

@@ -1,10 +1,10 @@
-// Keys, ChatGPT sign-in and preferences, for the settings page alone. The
-// main window shows text from chats, terminals and other machines, so it
-// never reaches these: a page that ran something it should not could not
-// change who the app talks to as. Nothing here sees a key after passing it on.
+// Keys, sign-in and preferences, for the settings page alone. The main window
+// shows text from chats, terminals and other machines, so it never reaches
+// these: a page that ran something it should not could not change who the app
+// talks to as. Nothing here sees a key after passing it on.
 import type { Events, Method, Methods } from '@diptych/protocol/rpc.js';
 import type { Settings, UsageSummary } from '@diptych/protocol/types.js';
-import type { AccountsState, KeyProvider, PreferencesPatch, SignInResult } from '../shared/api.js';
+import type { AccountsState, PreferencesPatch, SignInResult } from '../shared/api.js';
 
 export type Request = <M extends Method>(method: M, params: Methods[M]['params']) => Promise<Methods[M]['result']>;
 
@@ -17,11 +17,9 @@ export interface AccountsHandlers {
   warnings: (list: string[]) => void;
 }
 
-const FIRST_MODEL = { provider: 'deepseek', model: 'deepseek-flash' } as const;
-
 export class Accounts {
   private waiter: ((r: Events['login.finished']) => void) | null = null;
-  private signingIn = false;
+  private signingIn: string | null = null;
 
   constructor(
     private readonly request: Request,
@@ -33,46 +31,32 @@ export class Accounts {
     const s = await this.request('state.get', {});
     // Whoever asks first gets the warnings; they are for the main window.
     if (s.warnings.length) this.on.warnings(s.warnings);
-    return { providers: s.providers, settings: s.settings, signingIn: this.signingIn, version: this.version };
+    return { extensions: s.extensions, settings: s.settings, signingIn: this.signingIn, version: this.version };
   }
 
-  async setKey(provider: KeyProvider, key: string): Promise<string> {
-    const list = await this.request('keys.set', { provider, apiKey: key });
-    if (provider === 'openai') return "OpenAI key saved. Pick one of its models in a chat's model menu.";
-    // A first key: chats use it right away, unless another provider is already set up.
-    const { settings } = await this.state();
-    const first = !list.find((p) => p.id === settings.provider)?.configured;
-    if (provider === 'claude') {
-      const models = first ? await this.request('models.list', { provider: 'claude' }).catch(() => []) : [];
-      if (!models[0]) return "Claude key saved. Pick one of its models in a chat's model menu.";
-      await this.request('settings.set', { patch: { provider: 'claude', model: models[0].id } });
-      return 'Claude key saved. You can start chatting right away.';
-    }
-    if (settings.provider !== 'deepseek' && first) await this.request('settings.set', { patch: FIRST_MODEL });
-    return 'DeepSeek key saved. You can start chatting right away.';
+  async setKey(extension: string, key: string): Promise<string> {
+    const list = await this.request('keys.set', { extension, apiKey: key });
+    return this.useIfFirst(extension, `${list.find((e) => e.id === extension)?.name ?? 'The'} key saved.`);
   }
 
-  /** Opens ChatGPT's sign-in page and waits until the browser comes back, or the sign-in ends. */
-  async signIn(): Promise<SignInResult> {
+  /** Opens an extension's sign-in page and waits until the browser comes back, or the sign-in ends. */
+  async signIn(extension: string): Promise<SignInResult> {
     if (this.signingIn) throw new Error('A sign-in is already waiting for the browser.');
-    this.signingIn = true;
+    this.signingIn = extension;
     this.on.changed();
     const finished = new Promise<Events['login.finished']>((resolve) => (this.waiter = resolve));
     try {
-      const { url } = await this.request('login.start', { provider: 'chatgpt' });
+      const { url } = await this.request('login.start', { extension });
       this.on.openUrl(url);
       const r = await finished;
-      if (!r.ok) return { ok: false, message: r.message ?? 'ChatGPT sign-in failed.' };
-      if (!r.planUsage) return { ok: false, message: 'You are signed in, but plan usage was not allowed. Sign in again and allow it.' };
-      try {
-        const models = await this.request('models.list', { provider: 'chatgpt' });
-        if (models[0]) await this.request('settings.set', { patch: { provider: 'chatgpt', model: models[0].id } });
-      } catch {
-        // The model can be picked at the top of a chat.
-      }
-      return { ok: true, message: `Connected to ChatGPT${r.email ? ` as ${r.email}` : ''}. Plan usage is on.` };
+      const ext = (await this.state()).extensions.find((e) => e.id === extension);
+      const name = ext?.name ?? 'the extension';
+      if (!r.ok) return { ok: false, message: r.message ?? `Signing in to ${name} failed.` };
+      if (!ext?.status.configured) return { ok: false, message: ext?.status.detail ?? `You are signed in, but ${name} is not ready to chat.` };
+      const done = `Connected to ${name}${r.account ? ` as ${r.account}` : ''}.${ext.status.detail ? ` ${ext.status.detail}` : ''}`;
+      return { ok: true, message: await this.useIfFirst(extension, done) };
     } finally {
-      this.signingIn = false;
+      this.signingIn = null;
       this.waiter = null;
       this.on.changed();
     }
@@ -85,21 +69,27 @@ export class Accounts {
 
   /** The service told how a sign-in ended. */
   loginFinished(r: Events['login.finished']): void {
-    this.waiter?.(r);
+    if (r.extension === this.signingIn) this.waiter?.(r);
   }
 
   /** The service is gone: a sign-in it was running will not finish. */
   lost(): void {
-    this.waiter?.({ ok: false, message: 'Lost the connection to the Diptych service. Try signing in again.' });
+    this.waiter?.({ extension: this.signingIn ?? '', ok: false, message: 'Lost the connection to the Diptych service. Try signing in again.' });
   }
 
-  async signOut(): Promise<string> {
-    const { revoked } = await this.request('logout', { provider: 'chatgpt' });
-    const { settings } = await this.state();
-    if (settings.provider === 'chatgpt') await this.request('settings.set', { patch: FIRST_MODEL });
+  async signOut(extension: string): Promise<string> {
+    const { revoked } = await this.request('logout', { extension });
+    const { settings, extensions } = await this.state();
+    const name = extensions.find((e) => e.id === extension)?.name ?? 'the extension';
+    // Chats move to another extension that is ready, if there is one.
+    const other = settings.provider === extension ? extensions.find((e) => e.id !== extension && e.status.configured) : undefined;
+    if (other) {
+      const models = await this.request('models.list', { extension: other.id }).catch(() => []);
+      if (models[0]) await this.request('settings.set', { patch: { provider: other.id, model: models[0].id } });
+    }
     return revoked
-      ? 'Disconnected from ChatGPT.'
-      : 'The session was removed here, but OpenAI did not confirm it. You can also disconnect the app in ChatGPT under Settings, Security.';
+      ? `Disconnected from ${name}.`
+      : `You are signed out here, but ${name} did not confirm it. You can also disconnect Diptych in your ${name} account settings.`;
   }
 
   save(patch: PreferencesPatch): Promise<Settings> {
@@ -109,5 +99,22 @@ export class Accounts {
   /** Counts only: the service sends no message text with it. */
   usage(): Promise<UsageSummary> {
     return this.request('usage.summary', {});
+  }
+
+  /**
+   * An extension just set up: chats use its first model right away when the
+   * one they use is not ready (or there is none yet).
+   */
+  private async useIfFirst(extension: string, done: string): Promise<string> {
+    const { settings, extensions } = await this.state();
+    if (settings.provider === extension && settings.model) return done;
+    if (!extensions.find((e) => e.id === settings.provider)?.status.configured) {
+      const models = await this.request('models.list', { extension }).catch(() => []);
+      if (models[0]) {
+        await this.request('settings.set', { patch: { provider: extension, model: models[0].id } });
+        return `${done} You can start chatting right away.`;
+      }
+    }
+    return `${done} Pick one of its models in a chat's model menu.`;
   }
 }

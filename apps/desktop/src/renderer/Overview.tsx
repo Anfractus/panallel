@@ -1,8 +1,8 @@
 // The settings window's first page: usage at a glance, counted from the
 // chats saved on this computer. The service sends numbers only, never text.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { PROVIDERS, PROVIDER_ORDER } from '@diptych/protocol/providers.js';
-import type { ProviderId, UsageSummary } from '@diptych/protocol/types.js';
+import { providerLook } from '@diptych/protocol/extension.js';
+import type { ExtensionInfo, UsageSummary } from '@diptych/protocol/types.js';
 import type { AccountsState, SettingsPageId } from '../shared/api.js';
 import { Card, StatBody, percent, toneFor } from './cards.js';
 import { BarChart, HeatLegend, Heatmap, LineChart, MetricSwitch, RangePicker, heatRange, useWidth, weeksFor, type Point } from './charts.js';
@@ -128,7 +128,7 @@ function DailyUsage({ usage, budget }: { usage: UsageSummary; budget?: number })
   );
 }
 
-function ByModel({ usage }: { usage: UsageSummary }) {
+function ByModel({ usage, extensions }: { usage: UsageSummary; extensions: ExtensionInfo[] }) {
   const [metric, setMetric] = useState<Metric>('tokens');
   const [range, setRange] = useState(7);
   const items = byModel(usage, addDays(usage.today, -(range - 1)), usage.today, metric);
@@ -146,7 +146,7 @@ function ByModel({ usage }: { usage: UsageSummary }) {
         </>
       }
     >
-      {items.length ? <BarChart items={items} metric={metric} /> : <div className="ov-empty">No replies in the last {range} days</div>}
+      {items.length ? <BarChart items={items} metric={metric} markOf={(id) => providerLook(id, extensions).mark} /> : <div className="ov-empty">No replies in the last {range} days</div>}
       <p className="ov-note">
         {top && total > 0 ? (
           <>
@@ -192,32 +192,44 @@ function QuickActions({ go }: { go: Go }) {
   );
 }
 
-const BLURBS: Record<ProviderId, string> = {
-  deepseek: 'Pay as you go, with an API key.',
-  chatgpt: 'Use your ChatGPT Plus or Pro plan. You sign in in your browser.',
-  openai: 'Pay as you go, with an OpenAI API key.',
-  claude: 'Pay as you go, with a Claude API key.',
-};
+/** How an extension is paid for and set up, in a line. */
+function blurbOf(ext: ExtensionInfo): string {
+  if (ext.billing === 'plan') return 'Use the plan you already pay for. You sign in in your browser.';
+  if (ext.billing === 'local') return 'Runs on your own computer.';
+  if (ext.auth.type === 'apiKey') return 'Pay as you go, with an API key.';
+  return ext.description;
+}
 
-function ProviderCard({ id, state, go }: { id: ProviderId; state: AccountsState; go: Go }) {
-  const status = state.providers.find((p) => p.id === id);
-  const on = Boolean(status?.configured);
-  const name = PROVIDERS[id].name;
-  const signIn = id === 'chatgpt';
-  const value = signIn ? (on ? (status?.email ?? 'Signed in') : state.signingIn ? 'Signing in…' : 'Not connected') : on ? 'Saved' : 'Not added';
+function ProviderCard({ ext, state, go }: { ext: ExtensionInfo; state: AccountsState; go: Go }) {
+  const on = ext.status.configured;
+  const kind = ext.auth.type;
+  const value =
+    kind === 'signin'
+      ? on
+        ? (ext.status.account ?? 'Signed in')
+        : state.signingIn === ext.id
+          ? 'Signing in…'
+          : 'Not connected'
+      : kind === 'apiKey'
+        ? on
+          ? 'Saved'
+          : 'Not added'
+        : on
+          ? 'Ready'
+          : 'Not ready';
   return (
-    <section className="ov-card provider" aria-label={name}>
+    <section className="ov-card provider" aria-label={ext.name}>
       <header className="ov-head">
-        <span className="provider-mark">{PROVIDERS[id].mark}</span>
-        <h3>{name}</h3>
-        <span className={`pill${on ? ' on' : ''}`}>{on ? (signIn ? 'Signed in' : 'Key saved') : 'Not set up'}</span>
+        <span className="provider-mark">{ext.mark}</span>
+        <h3>{ext.name}</h3>
+        <span className={`pill${on ? ' on' : ''}`}>{on ? (kind === 'signin' ? 'Signed in' : kind === 'apiKey' ? 'Key saved' : 'Ready') : 'Not set up'}</span>
       </header>
-      <p className="ov-text">{BLURBS[id]}</p>
+      <p className="ov-text">{blurbOf(ext)}</p>
       <div className="provider-row">
-        <span className="provider-label">{signIn ? 'Account' : 'Key'}</span>
+        <span className="provider-label">{kind === 'signin' ? 'Account' : kind === 'apiKey' ? 'Key' : 'Status'}</span>
         <span className="provider-value">{value}</span>
         <button type="button" className="secondary small" onClick={() => go('accounts')}>
-          {signIn ? (on ? 'Manage' : 'Sign in') : on ? 'Replace' : 'Add key'}
+          {kind === 'signin' ? (on ? 'Manage' : 'Sign in') : kind === 'apiKey' ? (on ? 'Replace' : 'Add key') : 'Details'}
         </button>
       </div>
     </section>
@@ -227,7 +239,8 @@ function ProviderCard({ id, state, go }: { id: ProviderId; state: AccountsState;
 export function Overview({ state, go }: { state: AccountsState; go: Go }) {
   const { usage, error } = useUsage();
   const settings = state.settings;
-  const connected = PROVIDER_ORDER.filter((id) => state.providers.find((p) => p.id === id)?.configured);
+  const added = state.extensions;
+  const connected = added.filter((e) => e.status.configured);
 
   const summary = useMemo(() => {
     if (!usage) return null;
@@ -293,11 +306,11 @@ export function Overview({ state, go }: { state: AccountsState; go: Go }) {
         <Card icon={<KeyIcon />} title="Accounts">
           <StatBody
             value={String(connected.length)}
-            of={` / ${PROVIDER_ORDER.length} connected`}
-            pct={`(${percent(connected.length / PROVIDER_ORDER.length)})`}
+            of={` / ${added.length} connected`}
+            pct={added.length ? `(${percent(connected.length / added.length)})` : ''}
             tone={connected.length ? 'ok' : 'none'}
-            fill={connected.length / PROVIDER_ORDER.length}
-            sub={connected.length ? connected.map((id) => PROVIDERS[id].name).join(' · ') : 'Nothing connected yet'}
+            fill={added.length ? connected.length / added.length : 0}
+            sub={connected.length ? connected.map((e) => e.name).join(' · ') : added.length ? 'Nothing connected yet' : 'No AI models added yet'}
             actions={
               <>
                 <button type="button" className="ghost small" onClick={() => go('accounts')}>
@@ -317,18 +330,20 @@ export function Overview({ state, go }: { state: AccountsState; go: Go }) {
           <Activity usage={usage} />
           <div className="ov-grid two">
             <DailyUsage usage={usage} budget={settings.budget} />
-            <ByModel usage={usage} />
+            <ByModel usage={usage} extensions={state.extensions} />
           </div>
         </>
       ) : null}
 
       <QuickActions go={go} />
 
-      <div className="ov-grid three">
-        {PROVIDER_ORDER.map((id) => (
-          <ProviderCard key={id} id={id} state={state} go={go} />
-        ))}
-      </div>
+      {added.length ? (
+        <div className="ov-grid three">
+          {added.map((ext) => (
+            <ProviderCard key={ext.id} ext={ext} state={state} go={go} />
+          ))}
+        </div>
+      ) : null}
     </>
   );
 }

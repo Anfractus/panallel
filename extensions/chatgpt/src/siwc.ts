@@ -10,9 +10,26 @@ import http from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import type { ChatGptRecord } from '../core/types.js';
-import { ProviderError } from '../core/types.js';
-import { APP_DISPLAY_NAME } from '@diptych/protocol';
+import { ExtensionError } from '@diptych/extension';
+
+const APP_DISPLAY_NAME = 'Diptych';
+
+/** A ChatGPT sign-in, as kept with Diptych. */
+export interface ChatGptRecord {
+  client_id: string;
+  ext_agent_host_id: string;
+  id_token?: string;
+  access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
+  expires_at?: number;
+  scopes?: string[];
+  saved_at?: string;
+  sub?: string;
+  email?: string;
+  /** True when the chatgpt.tokens.use.direct scope was granted. */
+  planUsage?: boolean;
+}
 
 const AUTH_BASE = process.env.DIPTYCH_OPENAI_AUTH_BASE ?? 'https://auth.openai.com';
 export const OPENAI_RESOURCE = 'https://api.openai.com/v1';
@@ -44,7 +61,7 @@ let discoveryCache: Discovery | undefined;
 async function discovery(): Promise<Discovery> {
   if (discoveryCache) return discoveryCache;
   const res = await fetch(DISCOVERY_URL);
-  if (!res.ok) throw new ProviderError(`Could not load the OpenAI sign-in configuration (HTTP ${res.status}).`);
+  if (!res.ok) throw new ExtensionError(`Could not load the OpenAI sign-in configuration (HTTP ${res.status}).`);
   discoveryCache = (await res.json()) as Discovery;
   return discoveryCache;
 }
@@ -97,8 +114,8 @@ async function validateIdToken(idToken: string, clientId: string, nonce: string)
   const d = await discovery();
   const jwks = createRemoteJWKSet(new URL(d.jwks_uri));
   const { payload } = await jwtVerify(idToken, jwks, { issuer: d.issuer, audience: clientId });
-  if (payload.nonce !== nonce) throw new ProviderError('Identity could not be verified (nonce mismatch).');
-  if (!payload.sub) throw new ProviderError('Identity could not be verified (missing sub).');
+  if (payload.nonce !== nonce) throw new ExtensionError('Identity could not be verified (nonce mismatch).');
+  if (!payload.sub) throw new ExtensionError('Identity could not be verified (missing sub).');
   return { sub: String(payload.sub), email: typeof payload.email === 'string' ? payload.email : undefined };
 }
 
@@ -133,20 +150,20 @@ export async function login(opts: LoginOptions): Promise<ChatGptRecord> {
     // Check state first: don't accept responses meant for another tab.
     if (q.get('state') !== state) {
       res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }).end(DONE_HTML(false, 'Invalid request (state).'));
-      settle.reject(new ProviderError('The sign-in response could not be verified (state mismatch).'));
+      settle.reject(new ExtensionError('The sign-in response could not be verified (state mismatch).'));
       return;
     }
     const err = q.get('error');
     if (err) {
       const msg = err === 'access_denied' ? 'Permission was not granted.' : `Error: ${err}`;
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(DONE_HTML(false, msg));
-      settle.reject(new ProviderError(err === 'access_denied' ? 'Permission was not granted during ChatGPT sign-in.' : `ChatGPT sign-in failed: ${err}`, err));
+      settle.reject(new ExtensionError(err === 'access_denied' ? 'Permission was not granted during ChatGPT sign-in.' : `ChatGPT sign-in failed: ${err}`, err));
       return;
     }
     const code = q.get('code');
     if (!code) {
       res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }).end(DONE_HTML(false, 'No code was received.'));
-      settle.reject(new ProviderError('ChatGPT sign-in returned no code.'));
+      settle.reject(new ExtensionError('ChatGPT sign-in returned no code.'));
       return;
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(DONE_HTML(true, 'You can go back to your terminal.'));
@@ -178,8 +195,8 @@ export async function login(opts: LoginOptions): Promise<ChatGptRecord> {
   if (reauth && opts.existing?.email) params.set('login_hint', opts.existing.email);
   const authUrl = `${AUTHORIZE_URL}?${params.toString()}`;
 
-  const timer = setTimeout(() => settle.reject(new ProviderError('ChatGPT sign-in timed out (5 min).')), LOGIN_TIMEOUT_MS);
-  const onAbort = () => settle.reject(new ProviderError('ChatGPT sign-in was cancelled.'));
+  const timer = setTimeout(() => settle.reject(new ExtensionError('ChatGPT sign-in timed out (5 min).')), LOGIN_TIMEOUT_MS);
+  const onAbort = () => settle.reject(new ExtensionError('ChatGPT sign-in was cancelled.'));
   opts.signal?.addEventListener('abort', onAbort);
 
   try {
@@ -191,11 +208,11 @@ export async function login(opts: LoginOptions): Promise<ChatGptRecord> {
     let clientId: string;
     if (reauth) {
       if (cb.clientId && cb.clientId !== opts.existing!.client_id) {
-        throw new ProviderError('Sign-in returned a different app registration; rejected for safety.');
+        throw new ExtensionError('Sign-in returned a different app registration; rejected for safety.');
       }
       clientId = opts.existing!.client_id;
     } else {
-      if (!cb.clientId) throw new ProviderError('OpenAI did not return an app id (client_id).');
+      if (!cb.clientId) throw new ExtensionError('OpenAI did not return an app id (client_id).');
       clientId = cb.clientId;
     }
 
@@ -209,17 +226,16 @@ export async function login(opts: LoginOptions): Promise<ChatGptRecord> {
     });
     if (!tok.ok) {
       const code = tok.json.error ?? tok.json.detail;
-      throw new ProviderError(
+      throw new ExtensionError(
         code === 'invalid_grant' ? 'The sign-in code is invalid or expired. Please try again.' : `Could not get a token: ${code ?? `HTTP ${tok.status}`}`,
         code,
-        tok.status,
       );
     }
     const t = tok.json;
-    if (!t.id_token || !t.access_token) throw new ProviderError('OpenAI returned incomplete tokens.');
+    if (!t.id_token || !t.access_token) throw new ExtensionError('OpenAI returned incomplete tokens.');
     const identity = await validateIdToken(t.id_token, clientId, nonce);
     if (reauth && opts.existing?.sub && opts.existing.sub !== identity.sub) {
-      throw new ProviderError('You signed in with a different ChatGPT account. Sign out first with /logout chatgpt.');
+      throw new ExtensionError('You signed in with a different ChatGPT account. Sign out first with /logout chatgpt.');
     }
     const scopes = String(t.scope ?? cb.scope ?? '').split(/\s+/).filter(Boolean);
     const now = Date.now();
@@ -248,9 +264,9 @@ let refreshing: Promise<ChatGptRecord> | undefined;
 
 /** Refreshes the access token when it is about to expire. Only one refresh runs at a time. */
 export async function ensureFresh(rec: ChatGptRecord, save: (r: ChatGptRecord) => void): Promise<ChatGptRecord> {
-  if (!rec.access_token) throw new ProviderError('No ChatGPT session. Sign in with /login chatgpt.', 'not_signed_in');
+  if (!rec.access_token) throw new ExtensionError('No ChatGPT session. Sign in with /login chatgpt.', 'not_signed_in');
   if (!rec.expires_at || rec.expires_at - 60_000 > Date.now()) return rec;
-  if (!rec.refresh_token) throw new ProviderError('Your ChatGPT session expired. Sign in again with /login chatgpt.', 'expired');
+  if (!rec.refresh_token) throw new ExtensionError('Your ChatGPT session expired. Sign in again with /login chatgpt.', 'expired');
   if (!refreshing) {
     refreshing = (async () => {
       const r = await postForm(TOKEN_URL, {
@@ -265,9 +281,9 @@ export async function ensureFresh(rec: ChatGptRecord, save: (r: ChatGptRecord) =
           // Clear the unusable tokens; keep client_id and id_token for signing in again.
           const cleared: ChatGptRecord = { ...rec, access_token: undefined, refresh_token: undefined, expires_at: undefined };
           save(cleared);
-          throw new ProviderError('Your ChatGPT session ended. Sign in again with /login chatgpt.', code);
+          throw new ExtensionError('Your ChatGPT session ended. Sign in again with /login chatgpt.', code);
         }
-        throw new ProviderError(`Could not refresh your ChatGPT session: ${code ?? `HTTP ${r.status}`}`, code, r.status);
+        throw new ExtensionError(`Could not refresh your ChatGPT session: ${code ?? `HTTP ${r.status}`}`, code);
       }
       const t = r.json;
       const now = Date.now();

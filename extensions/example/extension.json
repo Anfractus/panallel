@@ -1,0 +1,16 @@
+{
+  "id": "anfractus.example",
+  "name": "Echo",
+  "version": "1.0.0",
+  "publisher": "Anfractus",
+  "description": "An example extension: its one model says back what you write. Start your own extension from it.",
+  "license": "Apache-2.0",
+  "main": "main.mjs",
+  "protocol": 1,
+  "provider": {
+    "mark": "E",
+    "billing": "local",
+    "auth": { "type": "none" },
+    "thinking": true
+  }
+}

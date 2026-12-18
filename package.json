@@ -1,7 +1,7 @@
 {
   "name": "diptych",
   "version": "0.1.0",
-  "description": "Chat with ChatGPT, DeepSeek and more from one fast, full-screen terminal app",
+  "description": "Chat with the AI models you choose, from one fast, full-screen terminal app",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
@@ -10,19 +10,21 @@
   },
   "workspaces": [
     "packages/protocol",
+    "packages/extension",
     "packages/host",
     "packages/client",
     "packages/tui",
-    "apps/desktop"
+    "apps/desktop",
+    "extensions/*"
   ],
   "engines": {
-    "node": ">=20.6"
+    "node": ">=22.13"
   },
   "scripts": {
-    "build": "tsc -b && tsc -p apps/desktop/src/renderer",
+    "build": "tsc -b && node scripts/build-extensions.mjs && tsc -p apps/desktop/src/renderer",
     "start": "node packages/tui/dist/index.js",
     "dev": "tsc -b && node packages/tui/dist/index.js",
-    "test": "tsc -b && tsc -p apps/desktop/src/renderer && node --test test/host.test.mjs test/service.test.mjs test/tui.test.mjs test/terminal.test.mjs test/files.test.mjs test/changes.test.mjs test/install.test.mjs test/desktop.test.mjs test/math.test.mjs",
+    "test": "tsc -b && node scripts/build-extensions.mjs && tsc -p apps/desktop/src/renderer && node --test test/host.test.mjs test/service.test.mjs test/tui.test.mjs test/terminal.test.mjs test/files.test.mjs test/changes.test.mjs test/install.test.mjs test/desktop.test.mjs test/math.test.mjs",
     "desktop": "tsc -b && npm run build -w @diptych/desktop && npm start -w @diptych/desktop",
     "desktop:dev": "tsc -b && npm run dev -w @diptych/desktop",
     "desktop:dist": "tsc -b && npm run dist -w @diptych/desktop"
@@ -31,6 +33,7 @@
     "@types/marked-terminal": "^6.1.1",
     "@types/node": "^26.6.12",
     "@types/react": "^18.3.32",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
   }
 }

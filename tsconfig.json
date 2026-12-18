@@ -1,4 +1,17 @@
 {
   "files": [],
-  "references": [{ "path": "packages/protocol" }, { "path": "packages/host" }, { "path": "packages/client" }, { "path": "packages/tui" }, { "path": "apps/desktop" }]
+  "references": [
+    { "path": "packages/protocol" },
+    { "path": "packages/extension" },
+    { "path": "packages/host" },
+    { "path": "packages/client" },
+    { "path": "packages/tui" },
+    { "path": "apps/desktop" },
+    { "path": "extensions/openai-common" },
+    { "path": "extensions/deepseek" },
+    { "path": "extensions/openai" },
+    { "path": "extensions/chatgpt" },
+    { "path": "extensions/claude" },
+    { "path": "extensions/example" }
+  ]
 }

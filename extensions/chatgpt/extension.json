@@ -1,0 +1,17 @@
+{
+  "id": "anfractus.chatgpt",
+  "name": "ChatGPT",
+  "version": "1.0.0",
+  "publisher": "Anfractus",
+  "description": "Chat on the ChatGPT Plus or Pro plan you already pay for: sign in with your ChatGPT account, no API key needed. Requests go from your computer straight to OpenAI.",
+  "license": "AGPL-3.0-only",
+  "main": "main.mjs",
+  "protocol": 1,
+  "provider": {
+    "mark": "G",
+    "billing": "plan",
+    "auth": { "type": "signin", "label": "Sign in with ChatGPT" },
+    "thinking": false
+  },
+  "env": ["DIPTYCH_OPENAI_BASE_URL", "DIPTYCH_OPENAI_AUTH_BASE"]
+}

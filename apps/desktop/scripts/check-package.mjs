@@ -41,7 +41,7 @@ function checkFiles(app) {
   }
   if (fs.existsSync(path.join(app, 'node_modules'))) fail('it carries node_modules');
   const notices = fs.readFileSync(path.join(app, 'THIRD_PARTY_NOTICES.txt'), 'utf8');
-  for (const part of ['katex ', 'react ', 'openai ', 'KaTeX fonts (OFL-1.1)', 'SIL OPEN FONT LICENSE Version 1.1']) {
+  for (const part of ['katex ', 'react ', 'env-paths ', '@xterm/xterm ', 'KaTeX fonts (OFL-1.1)', 'SIL OPEN FONT LICENSE Version 1.1']) {
     if (!notices.includes(part)) fail(`the notices leave out ${part.trim()}`);
   }
 }

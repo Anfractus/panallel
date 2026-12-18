@@ -13,8 +13,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build as buildApp, Platform } from 'electron-builder';
 import { build as bundle } from 'vite';
+import { noteSources, thirdPartyNotices } from '../../../scripts/notices.mjs';
 
-const desktop = fileURLToPath(new URL('..', import.meta.url));
+// Its real spelling: on Windows a lower-case drive letter would make the bundler load one package twice.
+const desktop = fs.realpathSync.native(fileURLToPath(new URL('..', import.meta.url)));
 const repo = path.join(desktop, '..', '..');
 const stage = path.join(desktop, 'release', 'app');
 const output = path.join(desktop, 'release', 'dist');
@@ -30,14 +32,7 @@ fs.mkdirSync(stage, { recursive: true });
 
 /** Every file the bundles were made from. */
 const sources = new Set();
-function note(result) {
-  for (const out of [result].flat()) {
-    for (const item of out.output) {
-      if (item.type !== 'chunk') continue;
-      for (const id of item.moduleIds ?? Object.keys(item.modules ?? {})) sources.add(id);
-    }
-  }
-}
+const note = (result) => noteSources(result, sources);
 
 // The windows' pages.
 note(await bundle({ configFile: path.join(desktop, 'vite.config.mjs'), logLevel: 'warn' }));
@@ -99,64 +94,18 @@ fs.writeFileSync(
 fs.copyFileSync(path.join(repo, 'LICENSE'), path.join(stage, 'LICENSE'));
 fs.writeFileSync(path.join(stage, 'THIRD_PARTY_NOTICES.txt'), notices());
 
-/** Where a package the build tools use is installed. */
-function installed(name) {
-  for (let dir = desktop; ; dir = path.dirname(dir)) {
-    const found = path.join(dir, 'node_modules', name);
-    if (fs.existsSync(path.join(found, 'package.json'))) return found;
-    if (path.dirname(dir) === dir) throw new Error(`${name} is not installed.`);
-  }
-}
-
 function notices() {
-  const packages = new Map();
-  /** The small helpers the bundler adds by itself (its runtime, Vite's preload polyfill). */
-  const helpers = new Set();
-  for (const id of sources) {
-    const helper = /^\0(vite|rolldown)\//.exec(id);
-    if (helper) {
-      const dir = installed(helper[1]);
-      packages.set(dir, helper[1]);
-      helpers.add(dir);
-      continue;
-    }
-    const file = id.replace(/^\0/, '').split('?')[0].replace(/\\/g, '/');
-    const at = file.lastIndexOf('/node_modules/');
-    if (at < 0) continue;
-    const rest = file.slice(at + '/node_modules/'.length).split('/');
-    const name = rest[0].startsWith('@') ? `${rest[0]}/${rest[1]}` : rest[0];
-    const dir = path.join(file.slice(0, at), 'node_modules', name);
-    if (!packages.has(dir)) packages.set(dir, name);
-  }
-  const entries = [];
-  const missing = [];
-  for (const [dir, name] of packages) {
-    if (name.startsWith('@diptych/')) continue;
-    const meta = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-    const license = typeof meta.license === 'string' ? meta.license : (meta.license?.type ?? 'see below');
-    const files = fs.readdirSync(dir).sort();
-    const read = (pattern) => files.filter((f) => pattern.test(f) && fs.statSync(path.join(dir, f)).isFile()).map((f) => fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n').trim());
-    // Every license file a package has (some carry an older license beside the new one), and an Apache-2.0 package's NOTICE too.
-    let text = [...read(/^(licen[cs]e|copying)(\.|-|$)/i), ...read(/^notice(\.|$)/i)].filter(Boolean).join('\n\n');
-    // A package published without its license file: the text from its own repository, kept in build/licenses.
-    const byHand = path.join(desktop, 'build', 'licenses', `${name.replace('/', '__')}.txt`);
-    if (!text && fs.existsSync(byHand)) text = fs.readFileSync(byHand, 'utf8').replace(/\r\n/g, '\n').trim();
-    // A helper carries only its own code, not the packages its tool bundles.
-    if (helpers.has(dir)) text = text.split(/^#+ Licenses of bundled dependencies/m)[0].trim();
-    if (!text) missing.push(name);
-    entries.push({ name, version: meta.version, license, text });
-  }
-  if (missing.length) throw new Error(`No license file came with: ${missing.join(', ')}. Add its text by hand before shipping.`);
-  entries.sort((a, b) => a.name.localeCompare(b.name));
-  const rule = '='.repeat(72);
-  const parts = [
-    'Diptych includes the third-party software below, each with the license it came with.',
-    'Electron and Chromium list their own licenses in LICENSE.electron.txt and LICENSES.chromium.html.',
-  ];
-  for (const e of entries) parts.push(`${rule}\n${e.name} ${e.version} (${e.license})\n${rule}\n\n${e.text}`);
-  parts.push(`${rule}\nKaTeX fonts (OFL-1.1)\n${rule}\n\n${fs.readFileSync(path.join(desktop, 'build', 'licenses', 'KaTeX-fonts.txt'), 'utf8').trim()}`);
-  console.log(`Notices for ${entries.length} packages and the KaTeX fonts.`);
-  return `${parts.join('\n\n')}\n`;
+  const { text, count } = thirdPartyNotices({
+    sources,
+    from: desktop,
+    intro: [
+      'Diptych includes the third-party software below, each with the license it came with.',
+      'Electron and Chromium list their own licenses in LICENSE.electron.txt and LICENSES.chromium.html.',
+    ],
+    extra: [{ title: 'KaTeX fonts (OFL-1.1)', text: fs.readFileSync(path.join(desktop, 'build', 'licenses', 'KaTeX-fonts.txt'), 'utf8') }],
+  });
+  console.log(`Notices for ${count} packages and the KaTeX fonts.`);
+  return text;
 }
 
 // The installer, unsigned: Windows and macOS warn before opening it.

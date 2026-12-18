@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Preview } from '@diptych/client/files/browser.js';
 import type { DiffView } from '@diptych/client/files/changes.js';
 import type { TermRef } from '@diptych/client/terminal/link.js';
-import type { AttachmentInput, Chat, ChatSummary, ProviderStatus, Settings } from '@diptych/protocol/types.js';
+import type { AttachmentInput, Chat, ChatSummary, ExtensionInfo, Settings } from '@diptych/protocol/types.js';
 import type { CoreAbsent, FilesAction, FilesKind, FilesState, SettingsShown, TermGroup, Tone } from '../shared/api.js';
 import { api } from './api.js';
 import { ActivityBar, type Activity } from './ActivityBar.js';
@@ -59,7 +59,7 @@ export function App() {
   const [theme, setTheme] = useTheme();
   const [sideHidden, setSideHidden] = useSidebarHidden();
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [providers, setProviders] = useState<ProviderStatus[]>([]);
+  const [extensions, setExtensions] = useState<ExtensionInfo[]>([]);
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [busyChats, setBusyChats] = useState<Set<string>>(new Set());
   const [current, setCurrent] = useState<Chat>(draftChat);
@@ -137,7 +137,7 @@ export function App() {
     try {
       const st = await api.chat.call('state.get', {});
       setSettings(st.settings);
-      setProviders(st.providers);
+      setExtensions(st.extensions);
       setChats(st.chats);
       setBusyChats(new Set(st.streaming));
       setBoot({ kind: 'ready' });
@@ -184,7 +184,7 @@ export function App() {
             setCurrent(fresh);
           }
         } else if (e.event === 'settings.updated') setSettings(e.params.settings);
-        else if (e.event === 'providers.updated') setProviders(e.params.providers);
+        else if (e.event === 'extensions.updated') setExtensions(e.params.extensions);
         else if (e.event === 'warning') notify(e.params.message, 'error');
       }),
       api.chat.onStatus((status) => {
@@ -196,7 +196,7 @@ export function App() {
         setConnected(true);
         api.chat.call('state.get', {}).then((st) => {
           setSettings(st.settings);
-          setProviders(st.providers);
+          setExtensions(st.extensions);
           setChats(st.chats);
           setBusyChats(new Set(st.streaming));
           notify(st.warnings.length ? st.warnings.join(' ') : 'Reconnected to the Diptych service.', st.warnings.length ? 'error' : 'ok');
@@ -461,6 +461,7 @@ export function App() {
         ) : view.kind === 'home' ? (
           <Home
             settings={settings}
+            extensions={extensions}
             chats={chats}
             busyChats={busyChats}
             groups={groups}
@@ -473,7 +474,7 @@ export function App() {
             onOpenFiles={() => void openFiles('tree', undefined)}
           />
         ) : (
-          <ChatView chat={current} streamingIndex={streamingIndex} settings={settings} providers={providers} connected={connected} onSend={send} onStop={stop} onNotice={notify} />
+          <ChatView chat={current} streamingIndex={streamingIndex} settings={settings} extensions={extensions} connected={connected} onSend={send} onStop={stop} onNotice={notify} />
         )}
       </BarSlot.Provider>
       <div className="notices" aria-live="polite">

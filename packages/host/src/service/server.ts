@@ -2,10 +2,9 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import {
+  EXTENSION_ID,
   LineSplitter,
   PROTOCOL,
-  PROVIDER_ORDER,
-  isKeyProvider,
   ATTACH_LIMITS,
   ATTACHMENT_ID,
   RpcErrorCode,
@@ -23,11 +22,10 @@ import {
   type Settings,
   type SettingsPatch,
 } from '@diptych/protocol';
-import { login as signIn, logout as signOut } from '../auth/siwc.js';
 import { loadCredentials, loadSettings, saveCredentials, saveSettings, takeStoreWarnings } from '../core/store.js';
 import type { Credentials, ProviderId, StoredSettings } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
-import { listModels, providerStatus } from '../providers/index.js';
+import { Extensions } from '../extensions/registry.js';
 import { CHAT_ID, Chats } from './chats.js';
 import { checkFiles, MAX_BASE64 } from '../core/files.js';
 import { errorLocation, log, rotateLog } from './log.js';
@@ -83,9 +81,14 @@ function attachmentInputs(v: unknown): AttachmentInput[] {
   });
 }
 
+function extensionId(v: unknown): string {
+  if (typeof v !== 'string' || !EXTENSION_ID.test(v)) throw invalid('Unknown extension.');
+  return v;
+}
+
+/** The extension chats use: an extension id, or empty for none. */
 function providerId(v: unknown): ProviderId {
-  if (typeof v !== 'string' || !PROVIDER_ORDER.includes(v as ProviderId)) throw invalid('Unknown provider.');
-  return v as ProviderId;
+  return v === '' ? '' : extensionId(v);
 }
 
 function validatePatch(v: unknown): SettingsPatch {
@@ -240,8 +243,8 @@ export class ChatService {
   private settings: StoredSettings;
   private creds: Credentials;
   private chats: Chats;
+  private extensions: Extensions;
   private warnings: string[];
-  private login?: { ctrl: AbortController; url: Promise<string> };
   private idleTimer?: NodeJS.Timeout;
   private stopping?: Promise<void>;
   private readonly startedAt = new Date().toISOString();
@@ -259,15 +262,27 @@ export class ChatService {
     this.idleMs = opts.idleMs ?? IDLE_MS;
     this.settings = loadSettings();
     this.creds = loadCredentials();
+    this.extensions = new Extensions({
+      version: opts.version,
+      creds: () => this.creds,
+      saveCreds: (c) => {
+        saveCredentials(c);
+        this.creds = c;
+      },
+      changed: () => this.broadcast('extensions.updated', { extensions: this.extensions.infos() }),
+      signinFinished: (extension, ok, message, account) => {
+        this.broadcast('login.finished', { extension, ok, message, account });
+        this.checkIdle();
+      },
+    });
     this.chats = new Chats({
       emit: (event, params) => this.broadcast(event, params),
       settings: () => this.settings,
-      creds: () => this.creds,
-      saveCreds: (c) => this.saveRefreshed(c),
+      extensions: this.extensions,
       onBusyChange: () => this.checkIdle(),
       warn: (message) => this.warn(message),
     });
-    this.warnings = takeStoreWarnings();
+    this.warnings = [...takeStoreWarnings(), ...this.extensions.problems];
     server.on('connection', (socket) => this.accept(socket));
     server.on('error', (err) => log(`server error: ${errorLocation(err)}`));
     log(`started version=${opts.version} protocol=${PROTOCOL}`);
@@ -280,8 +295,9 @@ export class ChatService {
       log(`stopping: ${reason}`);
       clearTimeout(this.idleTimer);
       this.server.close();
-      this.login?.ctrl.abort();
+      await this.extensions.cancelSignIn();
       await this.chats.stopAll();
+      await this.extensions.stopAll();
       const open = [...this.conns].map((c) => new Promise((r) => c.socket.once('close', r)));
       for (const c of this.conns) c.socket.end();
       await Promise.race([Promise.all(open), sleep(1000)]);
@@ -391,21 +407,34 @@ export class ChatService {
   private readonly handlers: Record<string, (params: unknown) => unknown> = {
     'state.get': () => ({
       settings: this.publicSettings(),
-      providers: providerStatus(this.creds),
+      extensions: this.extensions.infos(),
       chats: this.chats.list(),
       streaming: this.chats.streamingIds(),
       warnings: this.warnings.splice(0),
     }),
-    'settings.set': (p) => this.setSettings(validatePatch(obj(p).patch)),
+    'settings.set': (p) => {
+      const patch = validatePatch(obj(p).patch);
+      if (patch.provider && !this.extensions.find(patch.provider)) throw invalid('That extension is not installed.');
+      return this.setSettings(patch);
+    },
     'keys.set': (p) => {
       const o = obj(p);
-      if (!isKeyProvider(o.provider)) throw invalid('Keys can be set for deepseek, openai and claude.');
+      const id = extensionId(o.extension);
       const apiKey = str(o.apiKey, 'apiKey', 1000).trim();
       if (!apiKey) throw invalid('The key is empty.');
-      this.saveCreds({ ...this.creds, [o.provider]: { apiKey } });
-      return providerStatus(this.creds);
+      this.extensions.setKey(id, apiKey);
+      return this.extensions.infos();
     },
-    'models.list': (p) => listModels(providerId(obj(p).provider), this.creds, (c) => this.saveRefreshed(c)),
+    'models.list': (p) => this.extensions.listModels(extensionId(obj(p).extension)),
+    'extensions.list': () => this.extensions.infos(),
+    'extensions.addLocal': async (p) => {
+      await this.extensions.addLocal(str(obj(p).path, 'path', 4096));
+      return this.extensions.infos();
+    },
+    'extensions.remove': async (p) => {
+      await this.extensions.remove(extensionId(obj(p).id));
+      return this.extensions.infos();
+    },
     'chat.list': () => this.chats.list(),
     'usage.summary': () => this.chats.usage(),
     'chat.get': (p) => this.chats.snapshot(chatId(obj(p).id)),
@@ -415,8 +444,7 @@ export class ChatService {
       const text = str(o.text, 'text', MAX_TEXT);
       const files = checkFiles(attachmentInputs(o.attachments));
       if (!text.trim() && !files.length) throw invalid('The message is empty.');
-      this.chats.send(id, text, files);
-      return { chatId: id };
+      return this.chats.send(id, text, files).then(() => ({ chatId: id }));
     },
     'chat.attachment': (p) => {
       const o = obj(p);
@@ -428,18 +456,16 @@ export class ChatService {
       this.chats.delete(chatId(obj(p).id));
       return {};
     },
-    'login.start': (p) => {
-      if (obj(p).provider !== 'chatgpt') throw invalid('Only chatgpt supports sign-in.');
-      return this.startLogin();
+    'login.start': async (p) => {
+      const url = this.extensions.signIn(extensionId(obj(p).extension));
+      this.checkIdle();
+      return url.finally(() => this.checkIdle());
     },
-    'login.cancel': () => {
-      this.login?.ctrl.abort();
+    'login.cancel': async () => {
+      await this.extensions.cancelSignIn();
       return {};
     },
-    logout: (p) => {
-      if (obj(p).provider !== 'chatgpt') throw invalid('Only chatgpt supports sign-out.');
-      return this.logout();
-    },
+    logout: (p) => this.extensions.signOut(extensionId(obj(p).extension)),
     'service.status': (): ServiceStatus => ({
       protocol: PROTOCOL,
       version: this.opts.version,
@@ -448,7 +474,7 @@ export class ChatService {
       startedAt: this.startedAt,
       clients: [...this.conns].filter((c) => c.authed).length,
       streaming: this.chats.streamingCount,
-      loginActive: Boolean(this.login),
+      loginActive: Boolean(this.extensions.signingIn),
     }),
     'service.stop': () => {
       setImmediate(() => void this.stop('requested by an app'));
@@ -483,65 +509,10 @@ export class ChatService {
     return settings;
   }
 
-  private saveCreds(c: Credentials): void {
-    saveCredentials(c);
-    this.creds = c;
-    this.broadcast('providers.updated', { providers: providerStatus(c) });
-  }
-
-  /** Token refreshes only change the ChatGPT record; keep anything saved meanwhile. */
-  private saveRefreshed(c: Credentials): void {
-    this.saveCreds({ ...this.creds, chatgpt: c.chatgpt });
-  }
-
-  private async startLogin(): Promise<{ url: string }> {
-    if (this.login) return { url: await this.login.url };
-    const ctrl = new AbortController();
-    let gotUrl!: (url: string) => void;
-    const url = new Promise<string>((r) => (gotUrl = r));
-    const entry = { ctrl, url };
-    this.login = entry;
-    this.checkIdle();
-    let announced = false;
-    const prev = this.creds.chatgpt;
-    const run = signIn({
-      hostId: this.settings.hostId!,
-      existing: prev?.client_id ? prev : undefined,
-      onUrl: gotUrl,
-      signal: ctrl.signal,
-    });
-    run
-      .then(
-        (rec) => {
-          this.saveCreds({ ...this.creds, chatgpt: rec });
-          this.broadcast('login.finished', { ok: true, email: rec.email, planUsage: Boolean(rec.planUsage) });
-        },
-        (err: Error) => {
-          if (announced) this.broadcast('login.finished', { ok: false, message: err.message });
-        },
-      )
-      .finally(() => {
-        if (this.login === entry) this.login = undefined;
-        this.checkIdle();
-      });
-    // Fails here if the sign-in could not even start (for example, no free port).
-    const address = await Promise.race([url, run.then(() => '')]);
-    announced = true;
-    return { url: address };
-  }
-
-  private async logout(): Promise<{ revoked: boolean }> {
-    const rec = this.creds.chatgpt;
-    if (!rec?.access_token) throw new ProviderError('You are not connected to ChatGPT.', 'not_signed_in');
-    const { revoked } = await signOut(rec);
-    this.saveCreds({ ...this.creds, chatgpt: { ...rec, access_token: undefined, refresh_token: undefined, expires_at: undefined } });
-    return { revoked };
-  }
-
   private checkIdle(): void {
     clearTimeout(this.idleTimer);
     if (this.stopping) return;
-    const inUse = [...this.conns].some((c) => c.authed) || this.chats.streamingCount > 0 || Boolean(this.login);
+    const inUse = [...this.conns].some((c) => c.authed) || this.chats.streamingCount > 0 || Boolean(this.extensions.signingIn);
     if (!inUse) this.idleTimer = setTimeout(() => void this.stop('idle'), this.idleMs);
   }
 }

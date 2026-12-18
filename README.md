@@ -1,8 +1,8 @@
 # Diptych
 
-**All your AI models in one fast, full-screen terminal app.**
+**The AI models you choose, in one fast, full-screen terminal app.**
 
-Diptych lets you chat with ChatGPT, Claude, DeepSeek and more without leaving your terminal. Switch models in a keystroke, watch replies stream in with full markdown and code highlighting, and see exactly what every message costs. Your keys stay on your machine, and requests go straight from your computer to the provider.
+Diptych lets you chat with ChatGPT, Claude, DeepSeek and more without leaving your terminal. It comes with no AI built in: you add the models you want as extensions, and nothing else. Switch models in a keystroke, watch replies stream in with full markdown and code highlighting, and see exactly what every message costs. Your keys stay on your machine, and requests go straight from your computer to the provider.
 
 Diptych is built by [Anfractus](https://github.com/Anfractus).
 
@@ -10,7 +10,8 @@ Diptych is built by [Anfractus](https://github.com/Anfractus).
 
 - **Replies keep going.** Close the window in the middle of a long answer and Diptych finishes it anyway. Open Diptych again and the full reply is waiting. You can also start a new chat while another reply is still being written.
 - **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Terminals run in diptych-core, our terminal engine written in Rust, so programs in them keep running after you close Diptych, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer, and browse their files and see what changed without leaving Diptych.
-- **Every model, one window.** Claude, ChatGPT, DeepSeek and the OpenAI API side by side. Press `ctrl+p` and pick another model mid-conversation.
+- **Only the AI you choose.** Diptych starts empty. Add Claude, ChatGPT, DeepSeek or the OpenAI API as extensions, side by side, and press `ctrl+p` to pick another model mid-conversation. Anyone can write an extension for another model.
+- **Extensions can't look around.** Each extension runs in a process of its own that can read only its own folder: it cannot open your files, write anywhere or start programs. It gets your key with each request and never keeps it.
 - **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed.
 - **Know what you spend.** Every pay-as-you-go reply shows its token count and cost, plus a running total for the chat. DeepSeek's peak and off-peak prices are applied automatically, and you can show costs in your own currency too.
 - **See the model think.** Thinking models stream their reasoning live. Fold it away with `ctrl+r`, toggle thinking with `ctrl+t`, and set the effort to low, high or max.
@@ -18,9 +19,11 @@ Diptych is built by [Anfractus](https://github.com/Anfractus).
 - **Smooth, flicker-free rendering.** Synchronized output and a full-screen layout keep long, fast-streaming replies steady.
 - **Private by design.** Keys and sessions are stored locally in a file only your user can read. Diptych has no servers between you and the model.
 
-## Supported models
+## Models
 
-| Provider | How you connect | Billing |
+Every AI model comes to Diptych as an extension. These are made by Anfractus:
+
+| Extension | How you connect | Billing |
 |---|---|---|
 | **DeepSeek** | API key | Pay as you go, cost shown per message |
 | **ChatGPT** | Sign in with your ChatGPT account | Your Plus or Pro plan |
@@ -31,13 +34,13 @@ DeepSeek includes the latest `deepseek-flash` (V4.1 Flash) and the most capable 
 
 ## Install
 
-You need [Node.js](https://nodejs.org) 20.6 or newer.
+You need [Node.js](https://nodejs.org) 22.13 or newer.
 
 ```bash
 git clone https://github.com/Anfractus/diptych.git
 cd diptych
 npm install
-npm run build
+npm run build   # also builds the extensions, into extensions/<name>/dist
 npm link        # makes the `diptych` command available everywhere
 diptych
 ```
@@ -47,6 +50,17 @@ Prefer not to link? Run `npm start` from the project folder instead.
 Diptych runs in any modern terminal: Windows Terminal, iTerm2, kitty, WezTerm, GNOME Terminal and others.
 
 ## Get started
+
+First add the models you want. Each extension is a folder in `extensions/`, built by `npm run build`. From the folder you cloned Diptych into, type:
+
+```
+/extensions add extensions/deepseek/dist
+/extensions add extensions/claude/dist
+```
+
+Add `extensions/chatgpt/dist` and `extensions/openai/dist` the same way. `/extensions` lists what you added, and `/extensions remove deepseek` takes one away again; your chats stay. Add only extensions you trust: one added from a folder has not been reviewed by anyone.
+
+Then set each one up:
 
 ### DeepSeek
 
@@ -127,8 +141,10 @@ The list keeps up as you work: save a file, let an agent edit one, or make a com
 |---|---|
 | `/new` | Start a new chat |
 | `/model` | Pick a model |
-| `/key deepseek`, `/key openai`, `/key claude` | Set an API key |
-| `/login chatgpt`, `/logout chatgpt` | Connect or disconnect your ChatGPT plan |
+| `/extensions` | List the AI models you added |
+| `/extensions add <folder>`, `/extensions remove <name>` | Add a model's extension from a folder, or remove one |
+| `/key <name>` | Set an extension's API key, e.g. `/key claude` |
+| `/login <name>`, `/logout <name>` | Sign in or out, e.g. `/login chatgpt` for your ChatGPT plan |
 | `/think [on\|off]` | Toggle thinking mode |
 | `/effort low\|high\|max` | Set the thinking effort |
 | `/system <text>` | Set a system prompt (leave empty to clear it) |
@@ -182,7 +198,7 @@ Everything Diptych stores lives in one folder on your computer:
 - macOS: `~/Library/Preferences/diptych/`
 - Linux: `~/.config/diptych/`
 
-`settings.json` holds your preferences, `credentials.json` holds your keys and ChatGPT session (readable only by your user), and `chats/` holds your conversations. `service-token` lets Diptych windows prove to the background service that they belong to you, and `service.log` records when the service starts and stops (never your messages or keys). Set `DIPTYCH_HOME` to use a different folder.
+`settings.json` holds your preferences, `credentials.json` holds your keys and ChatGPT session (readable only by your user), `chats/` holds your conversations, and `extensions/` the extensions you added. `service-token` lets Diptych windows prove to the background service that they belong to you, and `service.log` records when the service starts and stops (never your messages or keys). Set `DIPTYCH_HOME` to use a different folder.
 
 If one of these files is ever damaged, Diptych never overwrites it. It moves the file aside as `<name>.corrupt-<time>`, tells you where it went, and starts fresh, so your keys and chats can always be recovered.
 
@@ -199,6 +215,8 @@ If one of these files is ever damaged, Diptych never overwrites it. It moves the
 - [x] Terminals that come back after you restart your computer
 - [ ] Desktop notifications the moment an agent finishes or needs you
 - [x] Claude (with an API key)
+- [x] AI models as extensions, each in a process of its own that can read only its own folder
+- [ ] A catalog of extensions, added in one click from Diptych
 - [ ] Local models: Ollama, llama.cpp, LM Studio
 - [ ] Gemini
 - [ ] Images and file attachments
@@ -217,7 +235,9 @@ The project is a set of packages:
 | Package | What it is |
 |---|---|
 | `packages/protocol` | The messages the service and the apps exchange, plus shared types |
-| `packages/host` | The background chat service: models, keys, sign-in and chat history |
+| `packages/host` | The background chat service: keys, chat history, and running the extensions |
+| `packages/extension` | What an extension is written with: it answers Diptych's requests over stdin and stdout |
+| `extensions/*` | The extensions made by Anfractus, and `extensions/example`, a starting point for your own |
 | `packages/client` | How the apps reach the chat service and diptych-core: terminals, files and changes, and finding the math in a reply |
 | `packages/tui` | The `diptych` terminal app |
 | `apps/desktop` | The desktop app, an early preview with chats (math in replies is typeset), terminals, files and changes in one window, and your keys and sign-ins in Settings |
@@ -255,6 +275,6 @@ Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBU
 
 Copyright 2026 Anfractus.
 
-Diptych is open source under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). The `packages/protocol` package, which apps use to talk to the Diptych service, is under the more permissive [Apache License 2.0](packages/protocol/LICENSE), so you can build your own apps and integrations on it.
+Diptych is open source under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). The `packages/protocol` package, which apps use to talk to the Diptych service, `packages/extension`, which extensions are written with, and the `extensions/example` extension are under the more permissive [Apache License 2.0](packages/protocol/LICENSE), so you can build your own apps, integrations and extensions on them under the license you choose.
 
 "Diptych" and "Anfractus" are trademarks of Anfractus; see the [trademark policy](TRADEMARKS.md).

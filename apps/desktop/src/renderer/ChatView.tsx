@@ -1,9 +1,9 @@
 // A chat: its messages, the reply being written, and the box to write in.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { formatCost } from '@diptych/protocol/format.js';
-import { PROVIDERS } from '@diptych/protocol/providers.js';
+import { providerLook } from '@diptych/protocol/extension.js';
 import { ATTACH_LIMITS, formatBytes, isImageType } from '@diptych/protocol/attachments.js';
-import type { Attachment, AttachmentInput, Chat, ChatMessage, ProviderStatus, Settings } from '@diptych/protocol/types.js';
+import type { Attachment, AttachmentInput, Chat, ChatMessage, ExtensionInfo, Settings } from '@diptych/protocol/types.js';
 import { api } from './api.js';
 import { shortCount } from './chats.js';
 import { BulbIcon, ChatIcon, ChevronRightIcon, CloseIcon, DownIcon, DropIcon, FileIcon, GlobeIcon, Logo, MicIcon, PlusIcon, QuoteIcon, StopIcon, UpIcon } from './icons.js';
@@ -16,7 +16,7 @@ interface Props {
   /** The message the reply is being written into. */
   streamingIndex: number | undefined;
   settings: Settings;
-  providers: ProviderStatus[];
+  extensions: ExtensionInfo[];
   connected: boolean;
   onSend: (text: string, attachments?: AttachmentInput[]) => Promise<boolean>;
   onStop: () => void;
@@ -243,7 +243,7 @@ interface Picked {
   y: number;
 }
 
-export function ChatView({ chat, streamingIndex, settings, providers, connected, onSend, onStop, onNotice }: Props) {
+export function ChatView({ chat, streamingIndex, settings, extensions, connected, onSend, onStop, onNotice }: Props) {
   const [draft, setDraft] = useState('');
   const [quote, setQuote] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -260,8 +260,19 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
   // Follow the reply while the view is at the bottom; leave it alone when scrolled up.
   const pinned = useRef(true);
   const streaming = streamingIndex !== undefined;
-  const meta = PROVIDERS[settings.provider];
-  const configured = providers.find((p) => p.id === settings.provider)?.configured ?? false;
+  const cur = extensions.find((e) => e.id === settings.provider);
+  const look = settings.provider ? providerLook(settings.provider, extensions) : undefined;
+  const configured = cur?.status.configured ?? false;
+  /** Why chatting cannot start yet, and whether the settings can fix it. */
+  const blocked = configured
+    ? null
+    : cur
+      ? { text: `${cur.name} is not set up yet. ${cur.auth.type === 'apiKey' ? 'Add its key in Settings to start.' : cur.auth.type === 'signin' ? 'Sign in from Settings to start.' : (cur.status.detail ?? '')}`, settings: cur.auth.type !== 'none' }
+      : look
+        ? { text: `${look.name} is not installed. Add it in Extensions to keep chatting.`, settings: false }
+        : extensions.length
+          ? { text: 'Pick a model below to start.', settings: false }
+          : { text: 'No AI models yet. Diptych comes without any: add the ones you want as extensions.', settings: false };
 
   useEffect(() => {
     pinned.current = true;
@@ -436,11 +447,9 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
               </div>
               <h2>Start a chat</h2>
               <p>
-                {configured
-                  ? `Ask ${meta.name} anything, or pick another model below.`
-                  : `${meta.label} is not set up yet. ${meta.keyUrl ? 'Add its key in Settings' : 'Sign in from Settings'} to start.`}
+                {blocked ? blocked.text : `Ask ${look?.name ?? 'a model'} anything, or pick another model below.`}
               </p>
-              {configured ? null : (
+              {!blocked?.settings ? null : (
                 <button type="button" className="primary" onClick={() => api.openSettings('accounts')}>
                   Open Settings
                 </button>
@@ -509,7 +518,7 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
               ref={input}
               rows={1}
               value={draft}
-              placeholder={connected ? (quote ? 'Ask about this…' : `Message ${meta.name}…`) : 'Reconnecting to the Diptych service…'}
+              placeholder={connected ? (quote ? 'Ask about this…' : `Message ${look?.name ?? 'a model'}…`) : 'Reconnecting to the Diptych service…'}
               aria-label="Message"
               disabled={!connected}
               onChange={(e) => setDraft(e.target.value)}
@@ -546,8 +555,8 @@ export function ChatView({ chat, streamingIndex, settings, providers, connected,
                   void addFiles(files);
                 }}
               />
-              <ModelPicker settings={settings} providers={providers} onNotice={onNotice} />
-              {meta.supportsThinking ? (
+              <ModelPicker settings={settings} extensions={extensions} onNotice={onNotice} />
+              {cur?.thinking ? (
                 <Tool label={settings.thinking ? 'Thinking is on' : 'Thinking is off'} on={settings.thinking} onClick={toggleThinking}>
                   <BulbIcon size={16} />
                 </Tool>

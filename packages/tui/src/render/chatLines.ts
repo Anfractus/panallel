@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { PROVIDERS, formatBytes, formatCost, type ChatMessage, type LocalCurrency } from '@diptych/protocol';
+import { formatBytes, formatCost, providerLook, type ChatMessage, type ExtensionInfo, type LocalCurrency } from '@diptych/protocol';
 import { renderMarkdown, wrapLines } from './markdown.js';
 
 export interface LineOptions {
@@ -7,6 +7,8 @@ export interface LineOptions {
   showReasoning: boolean;
   streamingIndex?: number;
   currency?: LocalCurrency;
+  /** The extensions added, for the names of the models that wrote replies. */
+  extensions?: readonly ExtensionInfo[];
 }
 
 function fmtTokens(n: number): string {
@@ -37,12 +39,13 @@ export function buildChatLines(messages: ChatMessage[], o: LineOptions): string[
     }
 
     // Assistant header: provider · model · tokens · cost
-    const who = m.provider ? PROVIDERS[m.provider].label.replace(/ \(.*\)$/, '') : 'Assistant';
+    const who = m.provider ? providerLook(m.provider, o.extensions ?? []).name : 'Assistant';
+    const billing = o.extensions?.find((e) => e.id === m.provider)?.billing;
     const meta: string[] = [];
     if (m.model) meta.push(m.model);
     if (m.usage) meta.push(`${fmtTokens(m.usage.inputTokens + m.usage.outputTokens)} tokens`);
     if (m.costUsd !== undefined) meta.push(formatCost(m.costUsd, o.currency));
-    else if (m.usage && m.provider === 'chatgpt') meta.push('subscription');
+    else if (m.usage && billing === 'plan') meta.push('subscription');
     lines.push(chalk.bold.magenta(who) + (meta.length ? chalk.gray(` · ${meta.join(' · ')}`) : ''));
 
     // Thinking

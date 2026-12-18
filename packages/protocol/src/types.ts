@@ -1,7 +1,5 @@
-export type ProviderId = 'deepseek' | 'chatgpt' | 'openai' | 'claude';
-
-/** Providers set up with an API key. */
-export type KeyProviderId = 'deepseek' | 'openai' | 'claude';
+/** Names the extension that brings a provider's models, such as "anfractus.claude". */
+export type ProviderId = string;
 
 export type Role = 'user' | 'assistant';
 
@@ -83,6 +81,7 @@ export interface LocalCurrency {
 }
 
 export interface Settings {
+  /** The extension chats use; empty until one is added. */
   provider: ProviderId;
   model: string;
   thinking: boolean;
@@ -117,12 +116,46 @@ export interface UsageSummary {
   rows: UsageRow[];
 }
 
-/** Whether a provider is ready to use. Never contains keys or tokens. */
-export interface ProviderStatus {
-  id: ProviderId;
+/** How an extension's account is set up. */
+export type ExtensionAuth =
+  /** With an API key, made at `keyUrl`. */
+  | { type: 'apiKey'; keyUrl?: string }
+  /** By signing in in the browser. */
+  | { type: 'signin'; label: string }
+  /** Nothing to set up, as for models on this computer. */
+  | { type: 'none' };
+
+/** Whether an extension is ready to chat. Never holds keys or tokens. */
+export interface AccountStatus {
   configured: boolean;
-  /** The signed-in account, for providers you sign in to. */
-  email?: string;
-  /** For ChatGPT: whether the plan may be used here. */
-  planUsage?: boolean;
+  /** The account signed in. */
+  account?: string;
+  /** One line about the account, such as "Plan usage is on." */
+  detail?: string;
+  /** A page that helps, such as where keys are made. */
+  link?: string;
+}
+
+/** How an extension's replies are paid for: per token, by a subscription, or not at all. */
+export type Billing = 'api' | 'plan' | 'local';
+
+/** An installed extension, as apps see it. Never holds keys or tokens. */
+export interface ExtensionInfo {
+  id: string;
+  name: string;
+  publisher: string;
+  version: string;
+  description: string;
+  license: string;
+  /** The letter on its tile in lists and menus. */
+  mark: string;
+  billing: Billing;
+  auth: ExtensionAuth;
+  /** Can its models think before they answer? */
+  thinking: boolean;
+  /** Does it download models to this computer? */
+  downloads: boolean;
+  /** Added from a folder, not from the catalog: nobody has reviewed it. */
+  local: boolean;
+  status: AccountStatus;
 }

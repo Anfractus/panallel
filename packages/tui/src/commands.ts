@@ -1,12 +1,13 @@
-import { isKeyProvider } from '@diptych/protocol/providers.js';
-import type { KeyProviderId } from '@diptych/protocol/types.js';
-
 export type Command =
   | { kind: 'new' }
   | { kind: 'model' }
-  | { kind: 'key'; provider: KeyProviderId }
-  | { kind: 'login' }
-  | { kind: 'logout' }
+  /** `name`: an extension, by its id or the name after the dot; the app finds it. */
+  | { kind: 'key'; name: string }
+  | { kind: 'login'; name?: string }
+  | { kind: 'logout'; name?: string }
+  | { kind: 'extensions'; action: 'list' }
+  | { kind: 'extensions'; action: 'add'; path: string }
+  | { kind: 'extensions'; action: 'remove'; name: string }
   | { kind: 'thinking'; value?: boolean }
   | { kind: 'effort'; value: 'low' | 'high' | 'max' }
   | { kind: 'system'; text: string }
@@ -25,11 +26,12 @@ export type Command =
 export const COMMAND_HELP: [string, string][] = [
   ['/new', 'start a new chat (ctrl+n)'],
   ['/model', 'pick a model (ctrl+p)'],
-  ['/key deepseek', 'set your DeepSeek API key'],
-  ['/key openai', 'set your OpenAI API key'],
-  ['/key claude', 'set your Claude API key'],
-  ['/login chatgpt', 'connect your ChatGPT subscription'],
-  ['/logout chatgpt', 'disconnect ChatGPT'],
+  ['/extensions', 'see the AI models you have added'],
+  ['/extensions add <folder>', 'add an extension from a folder'],
+  ['/extensions remove <name>', 'remove an extension'],
+  ['/key <name>', 'set an API key, e.g. /key claude'],
+  ['/login <name>', 'sign in, e.g. /login chatgpt'],
+  ['/logout <name>', 'sign out'],
   ['/think [on|off]', 'toggle thinking mode (ctrl+t)'],
   ['/effort low|high|max', 'thinking effort'],
   ['/system <text>', 'set a system prompt (leave empty to clear)'],
@@ -66,14 +68,21 @@ export function parseCommand(raw: string): Command | undefined {
     case 'models':
       return { kind: 'model' };
     case 'key':
-      if (isKeyProvider(arg)) return { kind: 'key', provider: arg };
-      return { kind: 'error', message: 'Usage: /key deepseek, /key openai or /key claude' };
+      if (arg && rest.length === 1) return { kind: 'key', name: arg };
+      return { kind: 'error', message: 'Usage: /key <name>, e.g. /key claude' };
     case 'login':
-      if (!arg || arg === 'chatgpt') return { kind: 'login' };
-      return { kind: 'error', message: 'Only /login chatgpt is supported for now.' };
     case 'logout':
-      if (!arg || arg === 'chatgpt') return { kind: 'logout' };
-      return { kind: 'error', message: 'Usage: /logout chatgpt' };
+      if (rest.length <= 1) return { kind: cmd, name: arg || undefined };
+      return { kind: 'error', message: `Usage: /${cmd} <name>, e.g. /${cmd} chatgpt` };
+    case 'extensions':
+    case 'extension':
+    case 'ext': {
+      if (!arg || arg === 'list') return { kind: 'extensions', action: 'list' };
+      const rem = tail.slice(arg.length).trim();
+      if (arg === 'add' && rem) return { kind: 'extensions', action: 'add', path: rem.replace(/^(["'])(.*)\1$/, '$2') };
+      if ((arg === 'remove' || arg === 'rm') && rem && rest.length === 2) return { kind: 'extensions', action: 'remove', name: rem.toLowerCase() };
+      return { kind: 'error', message: 'Usage: /extensions, /extensions add <folder> or /extensions remove <name>' };
+    }
     case 'think':
     case 'thinking':
       if (arg === 'on') return { kind: 'thinking', value: true };

@@ -1,8 +1,8 @@
 // Which model answers: a chip in the message box, and the menu it opens
-// upward, with a search, the options and every set-up provider's models.
+// upward, with a search, the options and the models of every extension added.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKey } from 'react';
-import { PROVIDERS, PROVIDER_ORDER } from '@diptych/protocol/providers.js';
-import type { ModelInfo, ProviderId, ProviderStatus, Settings } from '@diptych/protocol/types.js';
+import { providerLook } from '@diptych/protocol/extension.js';
+import type { ExtensionInfo, ModelInfo, ProviderId, Settings } from '@diptych/protocol/types.js';
 import { api } from './api.js';
 import { BulbIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, SearchIcon, TempChatIcon } from './icons.js';
 
@@ -16,23 +16,30 @@ interface ProviderModels {
   setup?: boolean;
 }
 
-/** A provider's mark: its initial on a small round tile. */
-export function ProviderMark({ id }: { id: ProviderId }) {
+/** A provider's mark: its letter on a small round tile. */
+export function ProviderMark({ mark }: { mark: string }) {
   return (
     <span className="pmark" aria-hidden="true">
-      {PROVIDERS[id].mark}
+      {mark}
     </span>
   );
+}
+
+/** What an extension that is not set up needs, in a few words. */
+export function setupNote(ext: ExtensionInfo): string {
+  if (ext.auth.type === 'apiKey') return 'Not set up yet. Add a key in Settings.';
+  if (ext.auth.type === 'signin') return 'Not set up yet. Sign in from Settings.';
+  return ext.status.detail ?? 'Not ready yet.';
 }
 
 /** The first part of a model's note, as a small tag: "newest · low cost" → "newest". */
 const tagOf = (note?: string) => note?.split('·')[0]?.trim() || undefined;
 
-function ModelRow({ m, current, onPick }: { m: ModelInfo; current: boolean; onPick: (m: ModelInfo) => void }) {
+function ModelRow({ m, mark, current, onPick }: { m: ModelInfo; mark: string; current: boolean; onPick: (m: ModelInfo) => void }) {
   const tag = tagOf(m.note);
   return (
     <button type="button" role="option" aria-selected={current} data-row className={`menu-item mm-row${current ? ' current' : ''}`} title={m.note} onClick={() => onPick(m)}>
-      <ProviderMark id={m.provider} />
+      <ProviderMark mark={mark} />
       <span className="menu-label">{m.label}</span>
       {tag ? <span className="mm-tag">{tag}</span> : null}
       {current ? <CheckIcon size={15} className="menu-check" /> : null}
@@ -50,7 +57,7 @@ function step(panel: HTMLElement | null, by: 1 | -1) {
   rows[next].focus();
 }
 
-export function ModelPicker({ settings, providers, onNotice }: { settings: Settings; providers: ProviderStatus[]; onNotice: Notice }) {
+export function ModelPicker({ settings, extensions, onNotice }: { settings: Settings; extensions: ExtensionInfo[]; onNotice: Notice }) {
   const [open, setOpen] = useState(false);
   const [lists, setLists] = useState<Partial<Record<ProviderId, ProviderModels>>>({});
   const [query, setQuery] = useState('');
@@ -65,7 +72,8 @@ export function ModelPicker({ settings, providers, onNotice }: { settings: Setti
   const list = useRef<HTMLDivElement>(null);
   const flyPanel = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  const configured = (id: ProviderId) => providers.find((p) => p.id === id)?.configured ?? false;
+  const configured = (id: ProviderId) => extensions.find((e) => e.id === id)?.status.configured ?? false;
+  const markOf = (id: ProviderId) => providerLook(id, extensions).mark;
 
   const remember = (models: ModelInfo[]) =>
     setLabels((old) => {
@@ -78,7 +86,7 @@ export function ModelPicker({ settings, providers, onNotice }: { settings: Setti
   useEffect(() => {
     if (!configured(settings.provider) || labels[`${settings.provider}/${settings.model}`]) return;
     let live = true;
-    api.chat.call('models.list', { provider: settings.provider }).then(
+    api.chat.call('models.list', { extension: settings.provider }).then(
       (models) => live && remember(models),
       () => undefined,
     );
@@ -86,7 +94,7 @@ export function ModelPicker({ settings, providers, onNotice }: { settings: Setti
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [providers, settings.provider, settings.model]);
+  }, [extensions, settings.provider, settings.model]);
 
   // Every provider's models, read each time the menu opens.
   useEffect(() => {
@@ -95,13 +103,13 @@ export function ModelPicker({ settings, providers, onNotice }: { settings: Setti
     setLists({});
     setQuery('');
     setFly(null);
-    for (const id of PROVIDER_ORDER) {
-      const meta = PROVIDERS[id];
-      if (!configured(id)) {
-        setLists((l) => ({ ...l, [id]: { models: [], setup: true, note: meta.keyUrl ? 'Not set up yet. Add a key in Settings.' : 'Not set up yet. Sign in from Settings.' } }));
+    for (const ext of extensions) {
+      const id = ext.id;
+      if (!ext.status.configured) {
+        setLists((l) => ({ ...l, [id]: { models: [], setup: ext.auth.type !== 'none', note: setupNote(ext) } }));
         continue;
       }
-      api.chat.call('models.list', { provider: id }).then(
+      api.chat.call('models.list', { extension: id }).then(
         (models) => {
           if (!live) return;
           remember(models);
@@ -120,7 +128,7 @@ export function ModelPicker({ settings, providers, onNotice }: { settings: Setti
       window.removeEventListener('mousedown', away);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, providers]);
+  }, [open, extensions]);
 
   // The side panel starts at its row, and stays beside the menu.
   useLayoutEffect(() => {
@@ -172,13 +180,17 @@ export function ModelPicker({ settings, providers, onNotice }: { settings: Setti
     }
   };
 
-  const meta = PROVIDERS[settings.provider];
+  const cur = extensions.find((e) => e.id === settings.provider);
+  const look = settings.provider ? providerLook(settings.provider, extensions) : undefined;
+  const thinks = Boolean(cur?.thinking);
+  const chipLabel = settings.provider ? (labels[`${settings.provider}/${settings.model}`] ?? (settings.model || 'Pick a model')) : 'No model';
   const q = query.trim().toLowerCase();
   const found = q
-    ? PROVIDER_ORDER.flatMap((id) => lists[id]?.models ?? []).filter((m) => `${m.label} ${m.id} ${PROVIDERS[m.provider].name}`.toLowerCase().includes(q))
+    ? extensions.flatMap((e) => lists[e.id]?.models ?? []).filter((m) => `${m.label} ${m.id} ${providerLook(m.provider, extensions).name}`.toLowerCase().includes(q))
     : [];
-  const own = lists[settings.provider];
-  const others = PROVIDER_ORDER.filter((id) => id !== settings.provider);
+  // The models of the extension in use, or a note when it is no longer there.
+  const own: ProviderModels | undefined = cur ? lists[cur.id] : look ? { models: [], note: `${look.name} is not installed.` } : extensions.length ? { models: [], note: 'Pick a model below.' } : { models: [], note: 'No AI models yet.' };
+  const others = extensions.filter((e) => e.id !== settings.provider).map((e) => e.id);
   const isCurrent = (m: ModelInfo) => m.provider === settings.provider && m.id === settings.model;
   const flyList = fly ? lists[fly] : undefined;
 
@@ -191,10 +203,10 @@ export function ModelPicker({ settings, providers, onNotice }: { settings: Setti
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="listbox"
         aria-expanded={open}
-        title={`${meta.label} · ${labels[`${settings.provider}/${settings.model}`] ?? settings.model}`}
+        title={look ? `${look.name} · ${chipLabel}` : chipLabel}
       >
-        <ProviderMark id={settings.provider} />
-        <span className="chip-model">{labels[`${settings.provider}/${settings.model}`] ?? settings.model}</span>
+        <ProviderMark mark={look?.mark ?? '+'} />
+        <span className="chip-model">{chipLabel}</span>
         <ChevronDownIcon size={14} className="caret" />
       </button>
       {open ? (
@@ -223,7 +235,7 @@ export function ModelPicker({ settings, providers, onNotice }: { settings: Setti
               <>
                 <div className="menu-head">Models</div>
                 {found.map((m) => (
-                  <ModelRow key={`${m.provider}/${m.id}`} m={m} current={isCurrent(m)} onPick={choose} />
+                  <ModelRow key={`${m.provider}/${m.id}`} m={m} mark={markOf(m.provider)} current={isCurrent(m)} onPick={choose} />
                 ))}
                 {found.length === 0 ? <div className="menu-note">No models match.</div> : null}
               </>
@@ -234,12 +246,12 @@ export function ModelPicker({ settings, providers, onNotice }: { settings: Setti
                   type="button"
                   role="switch"
                   data-row
-                  aria-checked={meta.supportsThinking && settings.thinking}
-                  disabled={!meta.supportsThinking}
+                  aria-checked={thinks && settings.thinking}
+                  disabled={!thinks}
                   className="menu-item mm-option"
                   onMouseEnter={() => setFly(null)}
                   onClick={() => void save({ thinking: !settings.thinking })}
-                  title={meta.supportsThinking ? 'Let the model think before it answers' : `${meta.label} does not think before it answers`}
+                  title={thinks ? 'Let the model think before it answers' : `${look?.name ?? 'This model'} does not think before it answers`}
                 >
                   <BulbIcon size={15} />
                   <span className="menu-label">Thinking</span>
@@ -266,7 +278,7 @@ export function ModelPicker({ settings, providers, onNotice }: { settings: Setti
                 ) : null}
                 <div onMouseEnter={() => setFly(null)}>
                   {own?.models.map((m) => (
-                    <ModelRow key={m.id} m={m} current={isCurrent(m)} onPick={choose} />
+                    <ModelRow key={m.id} m={m} mark={markOf(m.provider)} current={isCurrent(m)} onPick={choose} />
                   ))}
                 </div>
                 {others.map((id) => (
@@ -281,8 +293,8 @@ export function ModelPicker({ settings, providers, onNotice }: { settings: Setti
                     onMouseEnter={() => openFly(id, false)}
                     onClick={() => openFly(id, true)}
                   >
-                    <ProviderMark id={id} />
-                    <span className="menu-label">{PROVIDERS[id].label}</span>
+                    <ProviderMark mark={markOf(id)} />
+                    <span className="menu-label">{providerLook(id, extensions).name}</span>
                     {configured(id) ? null : <span className="mm-soon">Set up</span>}
                     <ChevronRightIcon size={14} className="mm-chev" />
                   </button>
@@ -291,7 +303,7 @@ export function ModelPicker({ settings, providers, onNotice }: { settings: Setti
             )}
           </div>
           {fly ? (
-            <div className="menu mm-fly" ref={flyPanel} style={{ top: flyTop }} role="listbox" aria-label={`${PROVIDERS[fly].label} models`}>
+            <div className="menu mm-fly" ref={flyPanel} style={{ top: flyTop }} role="listbox" aria-label={`${providerLook(fly, extensions).name} models`}>
               {!flyList ? <div className="menu-note">Loading models…</div> : null}
               {flyList?.note ? (
                 <div className="menu-note">
@@ -304,7 +316,7 @@ export function ModelPicker({ settings, providers, onNotice }: { settings: Setti
                 </div>
               ) : null}
               {flyList?.models.map((m) => (
-                <ModelRow key={m.id} m={m} current={isCurrent(m)} onPick={choose} />
+                <ModelRow key={m.id} m={m} mark={markOf(m.provider)} current={isCurrent(m)} onPick={choose} />
               ))}
             </div>
           ) : null}

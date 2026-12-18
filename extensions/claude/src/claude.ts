@@ -1,8 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
-import type { ModelInfo, StreamEvent, StreamRequest } from '../core/types.js';
-import { ProviderError } from '../core/types.js';
-import { claudeCost, type ClaudeTokens } from '../core/pricing.js';
-import { hasBody, imagesOf, textWithFiles } from './parts.js';
+import { ExtensionError, imagesOf, textWithFiles, type ExtensionModel, type StreamEvent, type StreamInput } from '@diptych/extension';
+import { claudeCost, type ClaudeTokens } from './pricing.js';
 
 const BASE_URL = process.env.DIPTYCH_CLAUDE_BASE_URL ?? 'https://api.anthropic.com';
 
@@ -46,13 +44,8 @@ function client(apiKey: string) {
   return new Anthropic({ apiKey, baseURL: BASE_URL, logLevel: 'off', openTelemetry: false });
 }
 
-/** Every Claude model reads pictures. Its name is for messages about it. */
-export function claudeImages(model: string): { images: boolean; label: string } {
-  return { images: true, label: KNOWN.find((k) => k.id === model)?.label ?? model };
-}
-
 /** The models this key can use: the current ones first, then any newer ones. */
-export async function listClaudeModels(apiKey?: string): Promise<ModelInfo[]> {
+export async function listClaudeModels(apiKey?: string): Promise<ExtensionModel[]> {
   if (!apiKey) return [];
   const listed: Anthropic.ModelInfo[] = [];
   try {
@@ -60,11 +53,11 @@ export async function listClaudeModels(apiKey?: string): Promise<ModelInfo[]> {
   } catch (err) {
     throw claudeError(err);
   }
-  const known: ModelInfo[] = [];
-  const newer: ModelInfo[] = [];
+  const known: ExtensionModel[] = [];
+  const newer: ExtensionModel[] = [];
   for (const k of KNOWN) {
     const m = listed.find((x) => x.id === k.id);
-    if (m) known.push({ id: k.id, label: m.display_name || k.label, provider: 'claude', thinking: true, images: true, note: k.note });
+    if (m) known.push({ id: k.id, label: m.display_name || k.label, thinking: true, images: true, note: k.note });
   }
   for (const m of listed) {
     if (!m.id.startsWith('claude-') || LEFT_OUT.test(m.id) || KNOWN.some((k) => k.id === m.id)) continue;
@@ -72,7 +65,6 @@ export async function listClaudeModels(apiKey?: string): Promise<ModelInfo[]> {
     newer.push({
       id: m.id,
       label: m.display_name || m.id,
-      provider: 'claude',
       thinking: caps?.thinking?.types?.adaptive?.supported !== false,
       images: caps?.image_input?.supported !== false,
       note: 'new',
@@ -82,10 +74,9 @@ export async function listClaudeModels(apiKey?: string): Promise<ModelInfo[]> {
 }
 
 /** The conversation as Claude takes it: pictures as image blocks ahead of the words. */
-function claudeMessages(req: StreamRequest): Anthropic.Beta.BetaMessageParam[] {
+function claudeMessages(req: StreamInput): Anthropic.Beta.BetaMessageParam[] {
   const out: Anthropic.Beta.BetaMessageParam[] = [];
   for (const m of req.messages) {
-    if (m.error || !hasBody(m)) continue;
     const text = textWithFiles(m);
     const images = m.role === 'user' ? imagesOf(m) : [];
     // Claude refuses text that is only spaces.
@@ -98,7 +89,7 @@ function claudeMessages(req: StreamRequest): Anthropic.Beta.BetaMessageParam[] {
       content: [
         ...images.map((f) => ({
           type: 'image' as const,
-          source: { type: 'base64' as const, media_type: f.type as 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp', data: f.data.toString('base64') },
+          source: { type: 'base64' as const, media_type: f.type as 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp', data: f.data },
         })),
         ...(text.trim() ? [{ type: 'text' as const, text }] : []),
       ],
@@ -140,8 +131,8 @@ function spent(message: Anthropic.Beta.BetaMessage): Extract<StreamEvent, { type
   };
 }
 
-export async function* streamClaude(apiKey: string | undefined, req: StreamRequest, signal: AbortSignal): AsyncGenerator<StreamEvent> {
-  if (!apiKey) throw new ProviderError('No Claude API key. Add one with /key claude.', 'no_key');
+export async function* streamClaude(apiKey: string | undefined, req: StreamInput, signal: AbortSignal): AsyncGenerator<StreamEvent> {
+  if (!apiKey) throw new ExtensionError('No Claude API key. Add one with /key claude.', 'no_key');
 
   const known = KNOWN.find((k) => k.id === req.model);
   const body: Anthropic.Beta.Messages.MessageCreateParamsStreaming = {
@@ -193,38 +184,37 @@ export async function* streamClaude(apiKey: string | undefined, req: StreamReque
   yield usage;
 
   if (message.stop_reason === 'refusal') {
-    throw new ProviderError('Claude declined to answer this. Rephrase it, or choose another model.', 'refusal');
+    throw new ExtensionError('Claude declined to answer this. Rephrase it, or choose another model.', 'refusal');
   }
   if (message.stop_reason === 'max_tokens') {
-    throw new ProviderError('Claude: the answer reached its length limit and was cut short.', 'max_tokens');
+    throw new ExtensionError('Claude: the answer reached its length limit and was cut short.', 'max_tokens');
   }
-  yield { type: 'done' };
 }
 
 /** A message for the person. It never holds the key: the API's own messages do not repeat it. */
-function claudeError(err: unknown): ProviderError {
-  if (err instanceof ProviderError) return err;
-  if (err instanceof Anthropic.APIUserAbortError || (err as Error)?.name === 'AbortError') return new ProviderError('Stopped.', 'aborted');
-  if (err instanceof Anthropic.APIConnectionError) return new ProviderError('Claude: could not reach the server. Check your internet connection.', 'network');
+function claudeError(err: unknown): ExtensionError {
+  if (err instanceof ExtensionError) return err;
+  if (err instanceof Anthropic.APIUserAbortError || (err as Error)?.name === 'AbortError') return new ExtensionError('Stopped.', 'aborted');
+  if (err instanceof Anthropic.APIConnectionError) return new ExtensionError('Claude: could not reach the server. Check your internet connection.', 'network');
   if (err instanceof Anthropic.APIError) {
     const body = (err.error as { error?: { type?: string; message?: string } } | undefined)?.error;
     const detail = body?.message;
     const code = body?.type;
     switch (err.status) {
       case 401:
-        return new ProviderError('Claude: the API key is invalid or not authorized (401).', code, 401);
+        return new ExtensionError('Claude: the API key is invalid or not authorized (401).', code);
       case 403:
-        return new ProviderError(`Claude: this key may not do that (403)${detail ? `: ${detail}` : '.'}`, code, 403);
+        return new ExtensionError(`Claude: this key may not do that (403)${detail ? `: ${detail}` : '.'}`, code);
       case 404:
-        return new ProviderError(`Claude: ${detail ?? 'not found'} (404).`, code, 404);
+        return new ExtensionError(`Claude: ${detail ?? 'not found'} (404).`, code);
       case 413:
-        return new ProviderError('Claude: the message and its files are too large for one request (413).', code, 413);
+        return new ExtensionError('Claude: the message and its files are too large for one request (413).', code);
       case 429:
-        return new ProviderError('Claude: rate limit reached (429). Wait a moment and try again.', code, 429);
+        return new ExtensionError('Claude: rate limit reached (429). Wait a moment and try again.', code);
       case 529:
-        return new ProviderError('Claude is overloaded right now (529). Try again in a moment.', code, 529);
+        return new ExtensionError('Claude is overloaded right now (529). Try again in a moment.', code);
     }
-    return new ProviderError(`Claude error${err.status ? ` (${err.status})` : ''}: ${detail ?? err.message}`, code, err.status);
+    return new ExtensionError(`Claude error${err.status ? ` (${err.status})` : ''}: ${detail ?? err.message}`, code);
   }
-  return new ProviderError(`Claude: ${(err as Error)?.message ?? String(err)}`);
+  return new ExtensionError(`Claude: ${(err as Error)?.message ?? String(err)}`);
 }

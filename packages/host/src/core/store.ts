@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { paths } from '@diptych/protocol';
+import { LEGACY_PROVIDERS, currentProvider, paths, type AccountStatus } from '@diptych/protocol';
 import type { Chat, Credentials, StoredSettings } from './types.js';
 
 function ensureDir(dir: string) {
@@ -18,7 +18,7 @@ export function takeStoreWarnings(): string[] {
 }
 
 /** Writes to a temp file first, then renames it, so a half-written file is never left behind. */
-function writeAtomic(file: string, data: string, mode = 0o644) {
+export function writeAtomic(file: string, data: string, mode = 0o644) {
   if (blocked.has(file)) return;
   ensureDir(path.dirname(file));
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
@@ -71,9 +71,10 @@ function readJsonObject<T extends object>(file: string): Partial<T> | undefined 
   return undefined;
 }
 
+/** Diptych starts with no models: chats wait for an extension to be added. */
 export const DEFAULT_SETTINGS: StoredSettings = {
-  provider: 'deepseek',
-  model: 'deepseek-flash',
+  provider: '',
+  model: '',
   thinking: true,
   effort: 'high',
   systemPrompt: '',
@@ -81,8 +82,11 @@ export const DEFAULT_SETTINGS: StoredSettings = {
 
 export function loadSettings(): StoredSettings {
   const s: StoredSettings = { ...DEFAULT_SETTINGS, ...readJsonObject<StoredSettings>(paths.settings) };
-  if (!s.hostId) {
-    s.hostId = `urn:uuid:${randomUUID()}`;
+  if (typeof s.provider !== 'string') s.provider = '';
+  // Providers saved before extensions name the extensions that took their place.
+  const provider = currentProvider(s.provider);
+  if (provider !== s.provider) {
+    s.provider = provider;
     saveSettings(s);
   }
   return s;
@@ -93,7 +97,37 @@ export function saveSettings(s: StoredSettings) {
 }
 
 export function loadCredentials(): Credentials {
-  return (readJsonObject<Credentials>(paths.credentials) ?? {}) as Credentials;
+  const raw = (readJsonObject<Record<string, unknown>>(paths.credentials) ?? {}) as Record<string, unknown>;
+  const { creds, moved } = fromLegacy(raw);
+  if (moved) saveCredentials(creds);
+  return creds;
+}
+
+/** What a ChatGPT sign-in kept by an older version means for chatting, as the ChatGPT extension says it. */
+function chatGptStatus(r: Record<string, unknown>): AccountStatus {
+  if (!r.access_token) return { configured: false };
+  return {
+    configured: Boolean(r.planUsage),
+    account: typeof r.email === 'string' ? r.email : undefined,
+    detail: r.planUsage ? 'Plan usage is on.' : 'Plan usage was not allowed. Sign in again and allow it.',
+  };
+}
+
+/** Keys and sign-ins saved before extensions move, once, to the extensions that took their place. */
+function fromLegacy(raw: Record<string, unknown>): { creds: Credentials; moved: boolean } {
+  const ext = raw.extensions;
+  const creds: Credentials = ext && typeof ext === 'object' && !Array.isArray(ext) ? { extensions: ext as Credentials['extensions'] } : {};
+  let moved = false;
+  for (const [old, { id }] of Object.entries(LEGACY_PROVIDERS)) {
+    const v = raw[old];
+    if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+    moved = true;
+    creds.extensions ??= {};
+    if (creds.extensions[id]) continue;
+    const secrets = v as Record<string, unknown>;
+    creds.extensions[id] = old === 'chatgpt' ? { secrets, status: chatGptStatus(secrets) } : { secrets: { apiKey: secrets.apiKey } };
+  }
+  return { creds, moved };
 }
 
 /** Keys and sign-ins live in a file only this user can read (0600). */
@@ -112,7 +146,10 @@ export function listChats(): Chat[] {
   for (const f of fs.readdirSync(paths.chats)) {
     if (!f.endsWith('.json')) continue;
     const c = readJsonObject<Chat>(path.join(paths.chats, f));
-    if (typeof c?.id === 'string' && typeof c.updatedAt === 'string' && Array.isArray(c.messages)) chats.push(c as Chat);
+    if (typeof c?.id !== 'string' || typeof c.updatedAt !== 'string' || !Array.isArray(c.messages)) continue;
+    // Replies saved before extensions name the extensions that took their place.
+    for (const m of c.messages) if (typeof m?.provider === 'string') m.provider = currentProvider(m.provider);
+    chats.push(c as Chat);
   }
   return chats.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }

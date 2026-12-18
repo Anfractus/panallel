@@ -1,11 +1,9 @@
-// The settings window: usage at a glance, keys, ChatGPT sign-in and
-// preferences. It shows no text from chats, terminals or machines: usage
+// The settings window: usage at a glance, keys, sign-in and preferences. It shows no text from chats, terminals or machines: usage
 // comes as counts only. A key typed here goes to the main process once and
 // is never shown again, here or anywhere.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { PROVIDERS } from '@diptych/protocol/providers.js';
-import type { Effort, ProviderStatus } from '@diptych/protocol/types.js';
-import { SETTINGS_PAGES, type AccountsState, type KeyProvider, type SettingsPageId } from '../shared/api.js';
+import type { Effort, ExtensionInfo } from '@diptych/protocol/types.js';
+import { SETTINGS_PAGES, type AccountsState, type SettingsPageId } from '../shared/api.js';
 import { ChatIcon, CloseIcon, CodeIcon, ContrastIcon, ExternalIcon, FlagIcon, GridIcon, HelpIcon, KeyIcon, Logo, ReceiptIcon, StarIcon } from './icons.js';
 import { ISSUES_URL, Overview, useUsage, type Go } from './Overview.js';
 import { settingsApi as api } from './settings-api.js';
@@ -34,19 +32,35 @@ function Pill({ on, children }: { on: boolean; children: string }) {
   return <span className={`pill${on ? ' on' : ''}`}>{children}</span>;
 }
 
-function KeyAccount({ provider, status, blurb }: { provider: KeyProvider; status: ProviderStatus | undefined; blurb: string }) {
-  const meta = PROVIDERS[provider];
+/** A web link in a page's text, opened in the browser. */
+function WebLink({ url, children }: { url: string; children: ReactNode }) {
+  return (
+    <a
+      href={url}
+      onClick={(e) => {
+        e.preventDefault();
+        api.openLink(url);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+/** An extension set up with an API key. */
+function KeyAccount({ ext }: { ext: ExtensionInfo }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const configured = Boolean(status?.configured);
+  const configured = ext.status.configured;
+  const keyUrl = ext.auth.type === 'apiKey' ? ext.auth.keyUrl : undefined;
 
   const save = async () => {
     const value = input.current?.value ?? '';
     setBusy(true);
     try {
-      const text = await api.setKey(provider, value);
+      const text = await api.setKey(ext.id, value);
       // The key leaves the page: nothing keeps it after this.
       if (input.current) input.current.value = '';
       setEditing(false);
@@ -59,26 +73,16 @@ function KeyAccount({ provider, status, blurb }: { provider: KeyProvider; status
   };
 
   return (
-    <section className="account" aria-label={meta.label}>
+    <section className="account" aria-label={ext.name}>
       <div className="account-head">
-        <h3>{meta.name}</h3>
+        <h3>{ext.name}</h3>
         <Pill on={configured}>{configured ? 'Key saved' : 'No key'}</Pill>
       </div>
       <p className="account-text">
-        {blurb}{' '}
-        {meta.keyUrl ? (
+        {ext.description}{' '}
+        {keyUrl ? (
           <>
-            Get a key at{' '}
-            <a
-              href={meta.keyUrl}
-              onClick={(e) => {
-                e.preventDefault();
-                api.openLink(meta.keyUrl!);
-              }}
-            >
-              {new URL(meta.keyUrl).host}
-            </a>
-            .
+            Get a key at <WebLink url={keyUrl}>{new URL(keyUrl).host}</WebLink>.
           </>
         ) : null}
       </p>
@@ -94,12 +98,12 @@ function KeyAccount({ provider, status, blurb }: { provider: KeyProvider; status
             ref={input}
             type="password"
             className="field"
-            placeholder={`Paste your ${meta.name} key`}
+            placeholder={`Paste your ${ext.name} key`}
             autoComplete="off"
             spellCheck={false}
             autoFocus
             disabled={busy}
-            aria-label={`${meta.label} key`}
+            aria-label={`${ext.name} key`}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 e.preventDefault();
@@ -133,16 +137,18 @@ function KeyAccount({ provider, status, blurb }: { provider: KeyProvider; status
   );
 }
 
-function ChatGptAccount({ status, signingIn }: { status: ProviderStatus | undefined; signingIn: boolean }) {
+/** An extension set up by signing in, in the browser. */
+function SignInAccount({ ext, signingIn, busyElsewhere }: { ext: ExtensionInfo; signingIn: boolean; busyElsewhere: boolean }) {
   const [note, setNote] = useState<Note | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const signedIn = Boolean(status?.configured);
+  const { configured, account, detail } = ext.status;
+  const label = ext.auth.type === 'signin' ? ext.auth.label : 'Sign in';
 
   const signIn = async () => {
     setNote({ text: 'Finish signing in in your browser. This window waits for it.', tone: 'info' });
     try {
-      const r = await api.signIn();
+      const r = await api.signIn(ext.id);
       setNote({ text: r.message, tone: r.ok ? 'ok' : 'error' });
     } catch (err) {
       setNote({ text: (err as Error).message, tone: 'error' });
@@ -153,7 +159,7 @@ function ChatGptAccount({ status, signingIn }: { status: ProviderStatus | undefi
     setConfirming(false);
     setBusy(true);
     try {
-      setNote({ text: await api.signOut(), tone: 'ok' });
+      setNote({ text: await api.signOut(ext.id), tone: 'ok' });
     } catch (err) {
       setNote({ text: (err as Error).message, tone: 'error' });
     } finally {
@@ -161,14 +167,14 @@ function ChatGptAccount({ status, signingIn }: { status: ProviderStatus | undefi
     }
   };
 
-  let text = 'Use your ChatGPT Plus or Pro plan. You sign in in your browser; the app never sees your password.';
-  if (signedIn) text = `Signed in${status?.email ? ` as ${status.email}` : ''}. ${status?.planUsage ? 'Plan usage is on.' : 'Plan usage was not allowed: sign in again and allow it.'}`;
+  const signedIn = configured || Boolean(account);
+  const text = signedIn ? `Signed in${account ? ` as ${account}` : ''}.${detail ? ` ${detail}` : ''}` : `${ext.description} You sign in in your browser; the app never sees your password.`;
 
   return (
-    <section className="account" aria-label="ChatGPT">
+    <section className="account" aria-label={ext.name}>
       <div className="account-head">
-        <h3>ChatGPT</h3>
-        <Pill on={signedIn}>{signingIn ? 'Signing in…' : signedIn ? 'Signed in' : 'Not connected'}</Pill>
+        <h3>{ext.name}</h3>
+        <Pill on={configured}>{signingIn ? 'Signing in…' : configured ? 'Signed in' : signedIn ? 'Not ready' : 'Not connected'}</Pill>
       </div>
       <p className="account-text">{text}</p>
       <div className="account-actions">
@@ -181,7 +187,7 @@ function ChatGptAccount({ status, signingIn }: { status: ProviderStatus | undefi
           </>
         ) : signedIn ? (
           <>
-            <button type="button" className="secondary" onClick={() => void signIn()} disabled={busy}>
+            <button type="button" className="secondary" onClick={() => void signIn()} disabled={busy || busyElsewhere}>
               Sign in again
             </button>
             <button type="button" className={confirming ? 'danger' : 'secondary'} disabled={busy} onClick={() => (confirming ? void signOut() : setConfirming(true))} onBlur={() => setConfirming(false)}>
@@ -189,8 +195,8 @@ function ChatGptAccount({ status, signingIn }: { status: ProviderStatus | undefi
             </button>
           </>
         ) : (
-          <button type="button" className="primary" onClick={() => void signIn()}>
-            Sign in with ChatGPT
+          <button type="button" className="primary" onClick={() => void signIn()} disabled={busyElsewhere}>
+            {label}
           </button>
         )}
       </div>
@@ -199,6 +205,27 @@ function ChatGptAccount({ status, signingIn }: { status: ProviderStatus | undefi
   );
 }
 
+/** An extension with nothing to set up here: it says whether it is ready. */
+function ReadyAccount({ ext }: { ext: ExtensionInfo }) {
+  const { configured, detail, link } = ext.status;
+  return (
+    <section className="account" aria-label={ext.name}>
+      <div className="account-head">
+        <h3>{ext.name}</h3>
+        <Pill on={configured}>{configured ? 'Ready' : 'Not ready'}</Pill>
+      </div>
+      <p className="account-text">
+        {detail ?? ext.description}
+        {link ? (
+          <>
+            {' '}
+            <WebLink url={link}>{new URL(link).host}</WebLink>
+          </>
+        ) : null}
+      </p>
+    </section>
+  );
+}
 
 /** A preference's own section, the same way everywhere. */
 function Pref({ id, title, text, children }: { id: string; title: string; text: string; children: ReactNode }) {
@@ -448,7 +475,7 @@ interface PageInfo {
 const PAGES: Record<SettingsPageId, PageInfo> = {
   overview: { title: 'Overview', text: 'Your Diptych usage at a glance, from the chats on this computer.', icon: <GridIcon /> },
   accounts: { title: 'Accounts', text: 'Keys and sign-ins stay on this computer, with the Diptych service. A saved key is never shown again.', icon: <KeyIcon /> },
-  costs: { title: 'Costs', text: 'What replies cost, estimated from each provider’s prices.', icon: <ReceiptIcon /> },
+  costs: { title: 'Costs', text: 'What replies cost, estimated from each model’s prices.', icon: <ReceiptIcon /> },
   chats: { title: 'Chats', text: 'How every new reply starts.', icon: <ChatIcon /> },
   appearance: { title: 'Appearance', text: 'How Diptych looks on this computer.', icon: <ContrastIcon /> },
 };
@@ -562,7 +589,6 @@ export function SettingsPage() {
     setFocus(part ?? null);
   };
   const info = PAGES[page];
-  const status = (id: string) => state?.providers.find((p) => p.id === id);
 
   let body: ReactNode = null;
   if (state) {
@@ -570,10 +596,23 @@ export function SettingsPage() {
     else if (page === 'accounts')
       body = (
         <>
-          <KeyAccount provider="deepseek" status={status('deepseek')} blurb="Pay as you go." />
-          <ChatGptAccount status={status('chatgpt')} signingIn={state.signingIn} />
-          <KeyAccount provider="openai" status={status('openai')} blurb="Pay as you go, with an API key." />
-          <KeyAccount provider="claude" status={status('claude')} blurb="Pay as you go, with an API key from the Claude Console." />
+          {state.extensions.length ? null : (
+            <section className="account" aria-label="No AI models">
+              <div className="account-head">
+                <h3>No AI models yet</h3>
+              </div>
+              <p className="account-text">Diptych comes without any. Each AI model comes as an extension: add the ones you want, then set them up here.</p>
+            </section>
+          )}
+          {state.extensions.map((ext) =>
+            ext.auth.type === 'apiKey' ? (
+              <KeyAccount key={ext.id} ext={ext} />
+            ) : ext.auth.type === 'signin' ? (
+              <SignInAccount key={ext.id} ext={ext} signingIn={state.signingIn === ext.id} busyElsewhere={Boolean(state.signingIn) && state.signingIn !== ext.id} />
+            ) : (
+              <ReadyAccount key={ext.id} ext={ext} />
+            ),
+          )}
         </>
       );
     else if (page === 'costs')

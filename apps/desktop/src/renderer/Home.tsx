@@ -4,8 +4,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { cleanText } from '@diptych/client/terminal/activity.js';
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import { terminalName } from '@diptych/client/terminal/names.js';
-import { PROVIDERS } from '@diptych/protocol/providers.js';
-import type { ChatSummary, Settings, UsageSummary } from '@diptych/protocol/types.js';
+import { providerLook } from '@diptych/protocol/extension.js';
+import type { ChatSummary, ExtensionInfo, Settings, UsageSummary } from '@diptych/protocol/types.js';
 import type { CoreAbsent, TermGroup } from '../shared/api.js';
 import type { Activity } from './ActivityBar.js';
 import { api } from './api.js';
@@ -63,6 +63,7 @@ function useUsage(chats: ChatSummary[]): UsageSummary | null {
 
 interface Props {
   settings: Settings;
+  extensions: ExtensionInfo[];
   chats: ChatSummary[];
   busyChats: Set<string>;
   groups: TermGroup[];
@@ -137,7 +138,7 @@ function ThisMonth({ usage, settings }: { usage: UsageSummary | null; settings: 
 export function Home(p: Props) {
   const usage = useUsage(p.chats);
   const terms: { machine?: string; t: Term }[] = p.groups.flatMap((g) => g.terminals.map((t) => ({ machine: g.machine, t })));
-  const provider = PROVIDERS[p.settings.provider];
+  const look = p.settings.provider ? providerLook(p.settings.provider, p.extensions) : undefined;
   const noCore = Boolean(p.coreMissing);
   return (
     <main className="view home">
@@ -154,7 +155,7 @@ export function Home(p: Props) {
             <p>Chat with your models and run your terminals, side by side.</p>
           </header>
           <div className="home-actions">
-            <Action icon={<NewChatIcon size={18} />} title="New chat" sub={`${provider.name} · ${p.settings.model}`} keys={`${mod()}N`} onClick={p.onNewChat} />
+            <Action icon={<NewChatIcon size={18} />} title="New chat" sub={look ? `${look.name}${p.settings.model ? ` · ${p.settings.model}` : ''}` : 'Add an AI model first'} keys={`${mod()}N`} onClick={p.onNewChat} />
             <Action icon={<PlusIcon size={18} />} title="New terminal" sub={noCore ? 'Set up diptych-core first' : 'On this computer'} onClick={noCore ? () => p.onPick('terminal') : p.onNewTerm} />
             <Action icon={<FolderIcon size={18} />} title="Files" sub={noCore ? 'Set up diptych-core first' : 'In your home folder'} onClick={noCore ? () => p.onPick('terminal') : p.onOpenFiles} />
             <Action icon={<GearIcon size={18} />} title="Settings" sub="Keys, sign-in and costs" keys={`${mod()},`} onClick={() => api.openSettings()} />

@@ -1,4 +1,4 @@
-import type { Effort, Settings, Usage, ChatMessage } from '@diptych/protocol';
+import type { AccountStatus, Effort, Secrets, Settings, Usage, ChatMessage } from '@diptych/protocol';
 
 export type {
   Chat,
@@ -12,41 +12,28 @@ export type {
   Usage,
 } from '@diptych/protocol';
 
-/** Settings as stored on disk. Also holds this machine's id for Sign in with ChatGPT. */
+/** Settings as stored on disk. */
 export interface StoredSettings extends Settings {
-  /** Stable per-machine id used for Sign in with ChatGPT. */
+  /** A per-machine id older versions made for Sign in with ChatGPT; kept, no longer used. */
   hostId?: string;
 }
 
-export interface ChatGptRecord {
-  client_id: string;
-  ext_agent_host_id: string;
-  id_token?: string;
-  access_token?: string;
-  refresh_token?: string;
-  expires_in?: number;
-  expires_at?: number;
-  scopes?: string[];
-  saved_at?: string;
-  sub?: string;
-  email?: string;
-  /** True when the chatgpt.tokens.use.direct scope was granted. */
-  planUsage?: boolean;
+/** An extension's key or sign-in, and what it means for the account. */
+export interface ExtensionSecrets {
+  secrets?: Secrets;
+  status?: AccountStatus;
 }
 
+/** Keys and sign-ins, by extension. Only this user can read the file (0600). */
 export interface Credentials {
-  deepseek?: { apiKey: string };
-  openai?: { apiKey: string };
-  claude?: { apiKey: string };
-  chatgpt?: ChatGptRecord;
+  extensions?: Record<string, ExtensionSecrets>;
 }
 
 export type StreamEvent =
   | { type: 'reasoning'; text: string }
   | { type: 'text'; text: string }
   /** `model` names the model that wrote the reply, when another one took over. */
-  | { type: 'usage'; usage: Usage; costUsd?: number; model?: string }
-  | { type: 'done' };
+  | { type: 'usage'; usage: Usage; costUsd?: number; model?: string };
 
 /** A file of a message, read from disk for a request. */
 export interface RequestFile {

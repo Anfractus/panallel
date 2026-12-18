@@ -1,0 +1,17 @@
+{
+  "id": "anfractus.claude",
+  "name": "Claude",
+  "version": "1.0.0",
+  "publisher": "Anfractus",
+  "description": "Claude Opus, Sonnet, Haiku and Fable with an API key from the Claude Console. Pay as you go, with prompt caching; every reply shows what it cost.",
+  "license": "AGPL-3.0-only",
+  "main": "main.mjs",
+  "protocol": 1,
+  "provider": {
+    "mark": "C",
+    "billing": "api",
+    "auth": { "type": "apiKey", "keyUrl": "https://platform.claude.com/keys/api-keys" },
+    "thinking": true
+  },
+  "env": ["DIPTYCH_CLAUDE_BASE_URL"]
+}

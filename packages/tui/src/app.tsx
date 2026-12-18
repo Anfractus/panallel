@@ -7,16 +7,15 @@ import stringWidth from 'string-width';
 import open from 'open';
 import {
   APP_DISPLAY_NAME,
-  PROVIDERS,
-  PROVIDER_ORDER,
+  findExtension,
   formatCost,
+  providerLook,
+  shortName,
   type Chat,
   type ChatSummary,
   type Events,
-  type KeyProviderId,
+  type ExtensionInfo,
   type ModelInfo,
-  type ProviderId,
-  type ProviderStatus,
   type ServiceState,
   type Settings,
   type SettingsPatch,
@@ -36,7 +35,7 @@ import { parentPath, relativePath } from '@diptych/client/files/tree.js';
 import { CHANGE_MARK, CHANGE_WORD, lineDigits, splitRows, unifiedRows, type Change } from '@diptych/client/files/git.js';
 import { sideBySideLines, unifiedLines } from './files/diff.js';
 
-type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'confirm' | 'login' | 'terminal' | 'files';
+type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'extensions' | 'confirm' | 'login' | 'terminal' | 'files';
 type Tone = 'info' | 'ok' | 'error';
 type PickerItem = { kind: 'header'; label: string; hint?: string } | { kind: 'model'; model: ModelInfo };
 type SideItem = {
@@ -48,6 +47,13 @@ type SideItem = {
   /** For terminals: the machine they run on; undefined for this computer. */
   machine?: string;
 };
+
+/** The command that sets an extension up, or what it needs. */
+function setupCommand(ext: ExtensionInfo): string {
+  if (ext.auth.type === 'apiKey') return `/key ${shortName(ext.id)}`;
+  if (ext.auth.type === 'signin') return `/login ${shortName(ext.id)}`;
+  return ext.status.detail ?? 'not ready';
+}
 
 /** ' on vps' for a terminal on a machine, nothing for this computer. */
 const onMachine = (machine: string | undefined) => (machine ? ` on ${machine}` : '');
@@ -188,14 +194,13 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const termRows = Math.max(3, mainH - 3);
 
   const [settings, setSettings] = useState<Settings>(initial.settings);
-  // Kept in a ref too, so code running right after a change sees the new list.
-  const providersRef = useRef<ProviderStatus[]>(initial.providers);
-  const [providers, setProvidersState] = useState<ProviderStatus[]>(initial.providers);
-  const setProviders = useCallback((list: ProviderStatus[]) => {
-    providersRef.current = list;
-    setProvidersState(list);
+  // The extensions added, kept in a ref too, so code running right after a change sees the new list.
+  const extRef = useRef<ExtensionInfo[]>(initial.extensions);
+  const [extensions, setExtensionsState] = useState<ExtensionInfo[]>(initial.extensions);
+  const setExtensions = useCallback((list: ExtensionInfo[]) => {
+    extRef.current = list;
+    setExtensionsState(list);
   }, []);
-  const isConfigured = (id: ProviderId) => Boolean(providers.find((p) => p.id === id)?.configured);
 
   const [chats, setChats] = useState<ChatSummary[]>(initial.chats);
   const [busyChats, setBusyChats] = useState<Set<string>>(() => new Set(initial.streaming));
@@ -213,9 +218,10 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const [streamingIndex, setStreamingIndex] = useState<number | undefined>();
   const [scroll, setScroll] = useState(0);
   const [showReasoning, setShowReasoning] = useState(false);
-  const [keyPrompt, setKeyPrompt] = useState<{ provider: KeyProviderId; value: string } | null>(null);
+  const [keyPrompt, setKeyPrompt] = useState<{ ext: ExtensionInfo; value: string } | null>(null);
   const [picker, setPicker] = useState<{ loading: boolean; items: PickerItem[]; index: number }>({ loading: false, items: [], index: 0 });
   const [loginUrl, setLoginUrl] = useState<string>();
+  const [loginExt, setLoginExt] = useState<ExtensionInfo>();
   const loginActiveRef = useRef(false);
   const loginWaiterRef = useRef<((r: Events['login.finished']) => void) | undefined>(undefined);
   const noticeTimer = useRef<NodeJS.Timeout | undefined>(undefined);
@@ -339,18 +345,18 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         if (id === currentIdRef.current) showChat(draftChat());
       }),
       link.on('settings.updated', ({ settings: s }) => setSettings(s)),
-      link.on('providers.updated', ({ providers: list }) => setProviders(list)),
+      link.on('extensions.updated', ({ extensions: list }) => setExtensions(list)),
       link.on('login.finished', (r) => loginWaiterRef.current?.(r)),
       link.on('warning', ({ message }) => flash(message, 'error', 20000)),
       link.onStatus((status) => {
         if (status === 'lost') {
-          loginWaiterRef.current?.({ ok: false, message: 'Lost the connection to the Diptych service.' });
+          loginWaiterRef.current?.({ extension: '', ok: false, message: 'Lost the connection to the Diptych service.' });
           flash('Lost the connection to the Diptych service. Reconnecting…', 'error', 60000);
           return;
         }
         link.call('state.get', {}).then((st) => {
           setSettings(st.settings);
-          setProviders(st.providers);
+          setExtensions(st.extensions);
           setChats(st.chats);
           setBusyChats(new Set(st.streaming));
           flash(st.warnings.length ? st.warnings.join(' ') : 'Reconnected to the Diptych service.', st.warnings.length ? 'error' : 'ok');
@@ -365,7 +371,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       }),
     ];
     return () => offs.forEach((off) => off());
-  }, [flash, link, resync, setProviders, showChat]);
+  }, [flash, link, resync, setExtensions, showChat]);
 
   const streaming = streamingIndex !== undefined;
 
@@ -394,18 +400,18 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     setMode('picker');
     setPicker({ loading: true, items: [], index: 0 });
     const items: PickerItem[] = [];
-    for (const id of PROVIDER_ORDER) {
-      const meta = PROVIDERS[id];
-      if (!providersRef.current.find((p) => p.id === id)?.configured) {
-        items.push({ kind: 'header', label: meta.label, hint: `not set up · ${meta.setupCmd}` });
+    if (!extRef.current.length) items.push({ kind: 'header', label: 'No AI models yet', hint: 'add one with /extensions add <folder>' });
+    for (const ext of extRef.current) {
+      if (!ext.status.configured) {
+        items.push({ kind: 'header', label: ext.name, hint: `not set up · ${setupCommand(ext)}` });
         continue;
       }
       try {
-        const models = await link.call('models.list', { provider: id });
-        items.push({ kind: 'header', label: meta.label, hint: models.length ? undefined : 'no models found' });
+        const models = await link.call('models.list', { extension: ext.id });
+        items.push({ kind: 'header', label: ext.name, hint: models.length ? undefined : 'no models found' });
         for (const m of models) items.push({ kind: 'model', model: m });
       } catch (err) {
-        items.push({ kind: 'header', label: meta.label, hint: (err as Error).message });
+        items.push({ kind: 'header', label: ext.name, hint: (err as Error).message });
       }
     }
     const curIdx = items.findIndex((it) => it.kind === 'model' && it.model.provider === settings.provider && it.model.id === settings.model);
@@ -423,59 +429,145 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       return p;
     });
 
-  // ---------- ChatGPT sign-in ----------
-  // The service waits for the browser to come back; this window only opens the page.
-  const doLogin = useCallback(async () => {
-    if (loginActiveRef.current) return;
-    loginActiveRef.current = true;
-    setLoginUrl(undefined);
-    setMode('login');
-    const finished = new Promise<Events['login.finished']>((resolve) => (loginWaiterRef.current = resolve));
-    try {
-      const { url } = await link.call('login.start', { provider: 'chatgpt' });
-      setLoginUrl(url);
-      open(url).catch(() => undefined);
-      const r = await finished;
-      if (!r.ok) throw new Error(r.message ?? 'ChatGPT sign-in failed.');
-      if (r.planUsage) {
-        flash(`Connected to ChatGPT${r.email ? ` (${r.email})` : ''}. Plan usage is on.`, 'ok', 8000);
-        try {
-          const models = await link.call('models.list', { provider: 'chatgpt' });
-          if (models[0]) updateSettings({ provider: 'chatgpt', model: models[0].id });
-        } catch {
-          // if the model list fails, the user can pick one in the picker
-        }
-      } else {
-        flash('You are signed in, but plan usage was not allowed. Try again with /login chatgpt.', 'error', 10000);
+  // ---------- Setting extensions up ----------
+  /**
+   * After an extension is set up: chat with it right away if nothing else is
+   * ready, or let the person pick one of its models.
+   */
+  const switchTo = useCallback(
+    async (ext: ExtensionInfo, done: string) => {
+      if (settings.provider === ext.id && settings.model) return flash(done, 'ok', 8000);
+      if (extRef.current.find((e) => e.id === settings.provider)?.status.configured) {
+        flash(`${done} Pick a model to use it.`, 'ok', 8000);
+        return void openPicker();
       }
-    } catch (err) {
-      flash((err as Error).message, 'error', 10000);
-    } finally {
-      loginActiveRef.current = false;
-      loginWaiterRef.current = undefined;
-      setMode('input');
-    }
-  }, [flash, link, updateSettings]);
+      try {
+        const models = await link.call('models.list', { extension: ext.id });
+        if (models[0]) {
+          updateSettings({ provider: ext.id, model: models[0].id });
+          return flash(`${done} You can start typing right away.`, 'ok', 8000);
+        }
+      } catch {
+        // the picker shows why
+      }
+      flash(`${done} Pick a model to use it.`, 'ok', 8000);
+      void openPicker();
+    },
+    [flash, link, openPicker, settings.model, settings.provider, updateSettings],
+  );
 
-  const doLogout = useCallback(async () => {
-    if (!providersRef.current.find((p) => p.id === 'chatgpt')?.configured) {
-      flash('You are not connected to ChatGPT.');
-      return;
+  /** Chats move to another extension that is ready when the one in use stops being. */
+  const moveOff = useCallback(
+    async (id: string) => {
+      if (settings.provider !== id) return;
+      const other = extRef.current.find((e) => e.id !== id && e.status.configured);
+      if (!other) return;
+      const models = await link.call('models.list', { extension: other.id }).catch(() => []);
+      if (models[0]) updateSettings({ provider: other.id, model: models[0].id });
+    },
+    [link, settings.provider, updateSettings],
+  );
+
+  /** The extension a /login or /logout means: the one named, or the only one with a sign-in. */
+  const signInExtension = (name: string | undefined, cmd: string): ExtensionInfo | undefined => {
+    const withSignIn = extRef.current.filter((e) => e.auth.type === 'signin');
+    if (name) {
+      const ext = findExtension(extRef.current, name);
+      if (!ext) flash(`No extension named "${name}". Type /extensions to see yours.`, 'error');
+      else if (ext.auth.type !== 'signin') flash(`${ext.name} has no sign-in.${ext.auth.type === 'apiKey' ? ` Set its key with /key ${shortName(ext.id)}.` : ''}`, 'error');
+      else return ext;
+      return undefined;
     }
-    try {
-      const { revoked } = await link.call('logout', { provider: 'chatgpt' });
-      if (settings.provider === 'chatgpt') updateSettings({ provider: 'deepseek', model: 'deepseek-flash' });
-      flash(
-        revoked
-          ? 'Disconnected from ChatGPT.'
-          : 'The local session was removed, but OpenAI did not confirm the revocation. You can disconnect the app in ChatGPT Settings > Security.',
-        revoked ? 'ok' : 'error',
-        10000,
-      );
-    } catch (err) {
-      flash((err as Error).message, 'error', 10000);
-    }
-  }, [flash, link, settings.provider, updateSettings]);
+    if (withSignIn.length === 1) return withSignIn[0];
+    if (!withSignIn.length) flash('None of your extensions has a sign-in.', 'error');
+    else flash(`Usage: /${cmd} <name>, one of: ${withSignIn.map((e) => shortName(e.id)).join(', ')}`, 'error');
+    return undefined;
+  };
+
+  // The service waits for the browser to come back; this window only opens the page.
+  const doLogin = useCallback(
+    async (ext: ExtensionInfo) => {
+      if (loginActiveRef.current) return;
+      loginActiveRef.current = true;
+      setLoginExt(ext);
+      setLoginUrl(undefined);
+      setMode('login');
+      const finished = new Promise<Events['login.finished']>((resolve) => (loginWaiterRef.current = resolve));
+      try {
+        const { url } = await link.call('login.start', { extension: ext.id });
+        setLoginUrl(url);
+        open(url).catch(() => undefined);
+        const r = await finished;
+        if (!r.ok) throw new Error(r.message ?? `Signing in to ${ext.name} failed.`);
+        const now = extRef.current.find((e) => e.id === ext.id);
+        const who = r.account ? ` (${r.account})` : '';
+        if (now?.status.configured) await switchTo(now, `Connected to ${ext.name}${who}.${now.status.detail ? ` ${now.status.detail}` : ''}`);
+        else flash(now?.status.detail ?? `You are signed in, but ${ext.name} is not ready to chat.`, 'error', 10000);
+      } catch (err) {
+        flash((err as Error).message, 'error', 10000);
+      } finally {
+        loginActiveRef.current = false;
+        loginWaiterRef.current = undefined;
+        setMode('input');
+      }
+    },
+    [flash, link, switchTo],
+  );
+
+  const doLogout = useCallback(
+    async (ext: ExtensionInfo) => {
+      if (!ext.status.configured && !ext.status.account) {
+        flash(`You are not signed in to ${ext.name}.`);
+        return;
+      }
+      try {
+        const { revoked } = await link.call('logout', { extension: ext.id });
+        await moveOff(ext.id);
+        flash(
+          revoked
+            ? `Disconnected from ${ext.name}.`
+            : `You are signed out on this computer, but ${ext.name} did not confirm it. You can also disconnect Diptych in your ${ext.name} account settings.`,
+          revoked ? 'ok' : 'error',
+          10000,
+        );
+      } catch (err) {
+        flash((err as Error).message, 'error', 10000);
+      }
+    },
+    [flash, link, moveOff],
+  );
+
+  const addExtension = useCallback(
+    async (folder: string) => {
+      const where = nodePath.resolve(folder === '~' || folder.startsWith('~/') || folder.startsWith('~\\') ? nodePath.join(os.homedir(), folder.slice(1)) : folder);
+      try {
+        const before = new Set(extRef.current.map((e) => `${e.id}@${e.version}`));
+        const list = await link.call('extensions.addLocal', { path: where });
+        setExtensions(list);
+        const added = list.find((e) => !before.has(`${e.id}@${e.version}`));
+        flash(`Added ${added?.name ?? 'the extension'}. Extensions from a folder are not reviewed: add only those you trust.`, 'ok', 10000);
+      } catch (err) {
+        flash((err as Error).message, 'error', 10000);
+      }
+    },
+    [flash, link, setExtensions],
+  );
+
+  const removeExtension = useCallback(
+    async (name: string) => {
+      const ext = findExtension(extRef.current, name);
+      if (!ext) return flash(`No extension named "${name}". Type /extensions to see yours.`, 'error');
+      try {
+        const list = await link.call('extensions.remove', { id: ext.id });
+        setExtensions(list);
+        await moveOff(ext.id);
+        flash(`Removed ${ext.name}.`, 'ok');
+      } catch (err) {
+        flash((err as Error).message, 'error', 10000);
+      }
+    },
+    [flash, link, moveOff, setExtensions],
+  );
 
   // ---------- Commands ----------
   // A reply being written keeps going in the background.
@@ -536,13 +628,27 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           return startNewChat();
         case 'model':
           return void openPicker();
-        case 'key':
-          setKeyPrompt({ provider: cmd.provider, value: '' });
+        case 'key': {
+          const ext = findExtension(extRef.current, cmd.name);
+          if (!ext) return flash(`No extension named "${cmd.name}". Type /extensions to see yours.`, 'error');
+          if (ext.auth.type !== 'apiKey') return flash(`${ext.name} does not use an API key.${ext.auth.type === 'signin' ? ` Sign in with /login ${shortName(ext.id)}.` : ''}`, 'error');
+          setKeyPrompt({ ext, value: '' });
           return setMode('prompt');
-        case 'login':
-          return void doLogin();
-        case 'logout':
-          return void doLogout();
+        }
+        case 'login': {
+          const ext = signInExtension(cmd.name, 'login');
+          return void (ext && doLogin(ext));
+        }
+        case 'logout': {
+          const ext = signInExtension(cmd.name, 'logout');
+          return void (ext && doLogout(ext));
+        }
+        case 'extensions':
+          if (cmd.action === 'add') return void addExtension(cmd.path);
+          if (cmd.action === 'remove') return void removeExtension(cmd.name);
+          terms.hide();
+          files.close();
+          return setMode('extensions');
         case 'thinking': {
           const v = cmd.value ?? !settings.thinking;
           updateSettings({ thinking: v });
@@ -588,7 +694,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           return flash(cmd.message, 'error');
       }
     },
-    [current.messages.length, doLogin, doLogout, flash, newTerminal, onQuit, openChanges, openFiles, openPicker, settings.currency, settings.thinking, startNewChat, terms.groups, updateSettings],
+    [addExtension, current.messages.length, doLogin, doLogout, files.close, flash, newTerminal, onQuit, openChanges, openFiles, openPicker, removeExtension, settings.currency, settings.thinking, startNewChat, terms.groups, terms.hide, updateSettings],
   );
 
   const onSubmit = useCallback(
@@ -606,22 +712,15 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const saveKey = (value: string) => {
     if (!keyPrompt) return;
     const key = value.trim();
-    const p = keyPrompt.provider;
+    const ext = keyPrompt.ext;
     setKeyPrompt(null);
     setMode('input');
     if (!key) return flash('No key entered.', 'error');
     // The key goes to the service once and is never sent back.
-    link.call('keys.set', { provider: p, apiKey: key }).then(
+    link.call('keys.set', { extension: ext.id, apiKey: key }).then(
       (list) => {
-        setProviders(list);
-        if (p === 'deepseek') {
-          const currentReady = list.find((x) => x.id === settings.provider)?.configured;
-          if (settings.provider !== 'deepseek' && !currentReady) updateSettings({ provider: 'deepseek', model: 'deepseek-flash' });
-          flash('DeepSeek key saved. You can start typing right away.', 'ok');
-        } else {
-          flash(`${PROVIDERS[p].name} key saved. Pick a model to use it.`, 'ok');
-          void openPicker();
-        }
+        setExtensions(list);
+        void switchTo(ext, `${ext.name} key saved.`);
       },
       (err: Error) => flash(`The key was not saved: ${err.message}`, 'error'),
     );
@@ -642,8 +741,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const chatInnerH = Math.max(2, chatBoxH - 3);
 
   const lines = useMemo(
-    () => buildChatLines(current.messages, { width: innerW, showReasoning, streamingIndex, currency: settings.currency }),
-    [current.messages, innerW, showReasoning, streamingIndex, settings.currency],
+    () => buildChatLines(current.messages, { width: innerW, showReasoning, streamingIndex, currency: settings.currency, extensions }),
+    [current.messages, innerW, showReasoning, streamingIndex, settings.currency, extensions],
   );
   const maxScroll = Math.max(0, lines.length - chatInnerH);
   const effScroll = Math.min(scroll, maxScroll);
@@ -793,7 +892,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       } else if (inp === 'n' || inp === 'N' || key.escape) setMode('input');
       return;
     }
-    if (mode === 'help') {
+    if (mode === 'help' || mode === 'extensions') {
       if (key.escape || key.return || inp === 'q') setMode('input');
       return;
     }
@@ -805,7 +904,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         const it = picker.items[picker.index];
         if (it?.kind === 'model') {
           updateSettings({ provider: it.model.provider, model: it.model.id });
-          flash(`Model: ${PROVIDERS[it.model.provider].label} · ${it.model.label}`, 'ok');
+          flash(`Model: ${providerLook(it.model.provider, extensions).name} · ${it.model.label}`, 'ok');
         }
         setMode('input');
       }
@@ -910,26 +1009,30 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   });
 
   // ---------- Views ----------
-  const meta = PROVIDERS[settings.provider];
-  const configured = isConfigured(settings.provider);
+  const curExt = extensions.find((e) => e.id === settings.provider);
+  const look = settings.provider ? providerLook(settings.provider, extensions) : undefined;
+  const configured = Boolean(curExt?.status.configured);
+  const modelName = look ? `${look.name}${settings.model ? ` · ${settings.model}` : ''}` : 'No model';
   const chatCost = current.messages.reduce((sum, m) => sum + (m.costUsd ?? 0), 0);
   const hasCost = current.messages.some((m) => m.costUsd !== undefined);
 
   const welcome = (): string[] => {
     const out: string[] = [];
     out.push('');
-    out.push(chalk.bold.cyan(`  ${APP_DISPLAY_NAME}`) + chalk.gray('  ·  ChatGPT, Claude, DeepSeek and more in one terminal'));
+    out.push(chalk.bold.cyan(`  ${APP_DISPLAY_NAME}`) + chalk.gray('  ·  the AI models you choose, in one terminal'));
     out.push('');
-    out.push(chalk.bold('  Connections'));
-    for (const id of PROVIDER_ORDER) {
-      const p = PROVIDERS[id];
-      const status = providers.find((x) => x.id === id);
-      const ok = Boolean(status?.configured);
-      const extra = ok && status?.email ? chalk.gray(` (${status.email})`) : '';
-      out.push(ok ? `   ${chalk.green('✓')} ${p.label}${extra}` : `   ${chalk.gray('○')} ${p.label.padEnd(24)}${chalk.yellow(p.setupCmd.padEnd(20))}${chalk.gray(p.setupWhere)}`);
+    out.push(chalk.bold('  AI models'));
+    if (!extensions.length) {
+      out.push(chalk.gray('   None yet. Diptych comes without any: add the ones you want as extensions.'));
+      out.push(`   ${chalk.yellow('/extensions add <folder>'.padEnd(28))}${chalk.gray('add one from a folder')}`);
+    }
+    for (const ext of extensions) {
+      const ok = ext.status.configured;
+      const extra = ok && ext.status.account ? chalk.gray(` (${ext.status.account})`) : '';
+      out.push(ok ? `   ${chalk.green('✓')} ${ext.name}${extra}` : `   ${chalk.gray('○')} ${ext.name.padEnd(24)}${chalk.yellow(setupCommand(ext))}`);
     }
     out.push('');
-    out.push(chalk.gray('  Type a message and press Enter. ctrl+p switches models, /help lists all commands.'));
+    out.push(chalk.gray(extensions.length ? '  Type a message and press Enter. ctrl+p switches models, /help lists all commands.' : '  /help lists all commands.'));
     return out.flatMap((l) => wrapLines(l, innerW));
   };
 
@@ -962,6 +1065,18 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     return out.flatMap((l) => wrapLines(l, innerW)).slice(0, chatInnerH);
   };
 
+  const extensionLines = (): string[] => {
+    const out = [chalk.bold.cyan('Extensions'), ''];
+    if (!extensions.length) out.push(chalk.gray('  No extensions yet. Each AI model comes as an extension you add.'));
+    for (const ext of extensions) {
+      const state = ext.status.configured ? chalk.green('ready') : chalk.yellow(`not set up · ${setupCommand(ext)}`);
+      out.push(`  ${ext.status.configured ? chalk.green('✓') : chalk.gray('○')} ${ext.name.padEnd(20)} ${state}`);
+      out.push(chalk.gray(`      ${ext.id} ${ext.version}${ext.local ? ' · from a folder' : ''}`));
+    }
+    out.push('', chalk.gray('/extensions add <folder> adds one · /extensions remove <name> removes one'), chalk.gray('Press Esc to close'));
+    return out.flatMap((l) => wrapLines(l, innerW)).slice(0, chatInnerH);
+  };
+
   const pickerLines = (): string[] => {
     if (picker.loading) return [chalk.gray('Loading models…')];
     const out: string[] = [];
@@ -988,13 +1103,15 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
 
   let panel: React.ReactNode;
   if (mode === 'help') panel = <Text>{helpLines().join('\n')}</Text>;
+  else if (mode === 'extensions') panel = <Text>{extensionLines().join('\n')}</Text>;
   else if (mode === 'picker') panel = <Text>{pickerLines().join('\n')}</Text>;
   else if (mode === 'prompt' && keyPrompt) {
-    const p = PROVIDERS[keyPrompt.provider];
+    const ext = keyPrompt.ext;
+    const where = ext.auth.type === 'apiKey' && ext.auth.keyUrl ? ` Get one at ${ext.auth.keyUrl}` : '';
     panel = (
       <Box flexDirection="column">
-        <Text bold>{p.label} API key</Text>
-        <Text color="gray">{wrapLines(`Paste your key and press Enter (Esc to cancel). The key is stored only on this computer. ${p.setupWhere}`, innerW).join('\n')}</Text>
+        <Text bold>{`${ext.name} API key`}</Text>
+        <Text color="gray">{wrapLines(`Paste your key and press Enter (Esc to cancel). The key is stored only on this computer.${where}`, innerW).join('\n')}</Text>
         <Text> </Text>
         <Box borderStyle="round" borderColor="cyan" paddingX={1} width={Math.min(innerW, 70)}>
           <TextInput
@@ -1012,8 +1129,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   } else if (mode === 'login') {
     panel = (
       <Box flexDirection="column">
-        <Text bold>Sign in with ChatGPT</Text>
-        <Text color="gray">{wrapLines('Sign in with your ChatGPT account in the browser page that opened, and allow this app to use your plan. Press Esc to cancel.', innerW).join('\n')}</Text>
+        <Text bold>{loginExt?.auth.type === 'signin' ? loginExt.auth.label : 'Sign in'}</Text>
+        <Text color="gray">{wrapLines('Finish signing in on the browser page that opened. Press Esc to cancel.', innerW).join('\n')}</Text>
         <Text> </Text>
         {loginUrl ? (
           <Text>{wrapLines(chalk.gray('If your browser did not open, copy this address into it:\n') + chalk.blue(loginUrl), innerW).slice(0, chatInnerH - 4).join('\n')}</Text>
@@ -1032,13 +1149,13 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     panel = <Text>{(current.messages.length ? visible : welcome()).join('\n')}</Text>;
   }
 
-  const headerRight = `${meta.label.replace(/ \(.*\)$/, '')} · ${settings.model}`;
+  const headerRight = modelName;
   const header = spread(chalk.bold(current.messages.length ? current.title : 'New chat'), chalk.gray(headerRight), innerW);
 
   const statusRight = [
     configured ? chalk.green('●') : chalk.red('●'),
-    `${meta.label} · ${settings.model}`,
-    meta.supportsThinking ? `thinking: ${settings.thinking ? `on (${settings.effort})` : 'off'}` : '',
+    modelName,
+    curExt?.thinking ? `thinking: ${settings.thinking ? `on (${settings.effort})` : 'off'}` : '',
     hasCost ? `this chat ${formatCost(chatCost, settings.currency)}` : '',
     effScroll > 0 ? chalk.yellow(`↑ ${effScroll} lines up`) : '',
   ]
@@ -1330,7 +1447,15 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
               focus={mode === 'input'}
               width={innerW - 2}
               maxLines={5}
-              placeholder={configured ? `Message ${meta.label.replace(/ \(.*\)$/, '')}… (/ for commands)` : `Type ${meta.setupCmd} to get started`}
+              placeholder={
+                configured && look
+                  ? `Message ${look.name}… (/ for commands)`
+                  : curExt
+                    ? `Type ${setupCommand(curExt)} to get started`
+                    : extensions.length
+                      ? 'Press ctrl+p to pick a model'
+                      : 'Add an AI model with /extensions to get started'
+              }
             />
             </Box>
           </Box>

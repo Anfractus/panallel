@@ -9,17 +9,15 @@ import type {
   AttachmentInput,
   Chat,
   ChatSummary,
-  KeyProviderId,
+  ExtensionInfo,
   ModelInfo,
-  ProviderId,
-  ProviderStatus,
   Settings,
   SettingsPatch,
   UsageSummary,
 } from './types.js';
 
 /** Bumped when a change would break apps built for an older service. */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 export const RpcErrorCode = {
   ParseError: -32700,
@@ -49,7 +47,8 @@ export interface ChatSnapshot {
 
 export interface ServiceState {
   settings: Settings;
-  providers: ProviderStatus[];
+  /** The extensions installed, in the order they were added. */
+  extensions: ExtensionInfo[];
   chats: ChatSummary[];
   /** Chats with a reply being written right now. */
   streaming: string[];
@@ -98,8 +97,13 @@ export interface Methods {
   'state.get': { params: Empty; result: ServiceState };
   'settings.set': { params: { patch: SettingsPatch }; result: Settings };
   /** The key is stored by the service and never sent back. */
-  'keys.set': { params: { provider: KeyProviderId; apiKey: string }; result: ProviderStatus[] };
-  'models.list': { params: { provider: ProviderId }; result: ModelInfo[] };
+  'keys.set': { params: { extension: string; apiKey: string }; result: ExtensionInfo[] };
+  'models.list': { params: { extension: string }; result: ModelInfo[] };
+  'extensions.list': { params: Empty; result: ExtensionInfo[] };
+  /** Adds an extension from a folder on this computer, as it is: nobody has reviewed it. */
+  'extensions.addLocal': { params: { path: string }; result: ExtensionInfo[] };
+  /** Removes an extension. Its key or sign-in stays saved, for when it is added again. */
+  'extensions.remove': { params: { id: string }; result: ExtensionInfo[] };
   'chat.list': { params: Empty; result: ChatSummary[] };
   'chat.get': { params: { id: string }; result: ChatSnapshot };
   /** Adds the message and starts the reply. A new id creates the chat. */
@@ -110,10 +114,10 @@ export interface Methods {
   'chat.delete': { params: { id: string }; result: Empty };
   /** Tokens, replies and costs by day and model, counted from saved chats. Carries no text. */
   'usage.summary': { params: Empty; result: UsageSummary };
-  /** Starts Sign in with ChatGPT. The app opens the returned address in the browser. */
-  'login.start': { params: { provider: 'chatgpt' }; result: { url: string } };
+  /** Starts signing in with an extension. The app opens the returned address in the browser. */
+  'login.start': { params: { extension: string }; result: { url: string } };
   'login.cancel': { params: Empty; result: Empty };
-  logout: { params: { provider: 'chatgpt' }; result: { revoked: boolean } };
+  logout: { params: { extension: string }; result: { revoked: boolean } };
   'service.status': { params: Empty; result: ServiceStatus };
   /** Stops replies in progress (they are saved) and shuts the service down. */
   'service.stop': { params: Empty; result: Empty };
@@ -128,8 +132,9 @@ export interface Events {
   'chat.delta': { chatId: string; index: number; seq: number; content?: string; reasoning?: string };
   'chat.deleted': { id: string };
   'settings.updated': { settings: Settings };
-  'providers.updated': { providers: ProviderStatus[] };
-  'login.finished': { ok: boolean; message?: string; email?: string; planUsage?: boolean };
+  /** An extension was added or removed, or an account changed. */
+  'extensions.updated': { extensions: ExtensionInfo[] };
+  'login.finished': { extension: string; ok: boolean; message?: string; account?: string };
   warning: { message: string };
 }
 

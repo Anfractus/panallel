@@ -1,0 +1,19 @@
+{
+  "name": "@diptych/ext-deepseek",
+  "version": "1.0.0",
+  "description": "The DeepSeek extension for Diptych",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*.js": {
+      "types": "./lib/*.d.ts",
+      "default": "./lib/*.js"
+    }
+  },
+  "dependencies": {
+    "@diptych/extension": "0.1.0",
+    "@diptych/openai-common": "1.0.0",
+    "openai": "^7.74.0"
+  }
+}
