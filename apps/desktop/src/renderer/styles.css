@@ -210,6 +210,17 @@ kbd {
 }
 
 /*
+ * In the main window the panel runs out to the window's right and bottom edges:
+ * rounded only where it meets the canvas, with no line of its own against the window's edge.
+ */
+.app > .view {
+  margin: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-radius: var(--r-panel) 0 0 var(--r-panel);
+}
+
+/*
  * The window's top row is the page's own. It moves the window when dragged;
  * the system's window buttons sit over its right end, or its left on macOS.
  */
