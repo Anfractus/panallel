@@ -13,6 +13,7 @@ before(async () => {
   process.env.DIPTYCH_DEEPSEEK_BASE_URL = `${mock.base}/deepseek`;
   process.env.DIPTYCH_OPENAI_BASE_URL = `${mock.base}/v1`;
   process.env.DIPTYCH_OPENAI_AUTH_BASE = `${mock.base}/auth`;
+  process.env.DIPTYCH_CLAUDE_BASE_URL = `${mock.base}/claude`;
   prov = await import('../packages/host/dist/providers/index.js');
   siwc = await import('../packages/host/dist/auth/siwc.js');
   pricing = await import('../packages/host/dist/core/pricing.js');
@@ -194,6 +195,142 @@ test('DeepSeek pricing: full price at peak hours, half price otherwise', () => {
   assert.equal(Number(peak.toFixed(4)), 1.5);
   assert.equal(Number(off.toFixed(4)), 0.75);
   assert.equal(pricing.deepseekCost('unknown-model', u), undefined);
+});
+
+// ---------- Claude ----------
+
+const claude = { claude: { apiKey: 'sk-ant-test' } };
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/3GZ3KQAAAABJRU5ErkJggg==', 'base64');
+const ask = (content, files) => ({ role: 'user', content, createdAt: '', ...(files ? { files } : {}) });
+const close = (a, b) => Math.abs(a - b) < 1e-9;
+
+/** Every event up to the end or the error, and the error. */
+async function events(gen) {
+  const out = [];
+  try {
+    for await (const ev of gen) out.push(ev);
+  } catch (err) {
+    return { out, err };
+  }
+  return { out };
+}
+
+test('Claude: the model list has the current models first, then newer ones, and leaves the rest out', async () => {
+  const list = await prov.listModels('claude', claude, save);
+  assert.deepEqual(list.map((m) => m.id), ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-opus-6']);
+  assert.ok(list.every((m) => m.provider === 'claude' && m.images === true && m.thinking === true));
+  assert.equal(list.at(-1).note, 'new');
+  assert.equal(list[0].label, 'Claude Opus 5.5');
+  assert.deepEqual(await prov.listModels('claude', {}, save), []);
+  await assert.rejects(prov.listModels('claude', { claude: { apiKey: 'sk-ant-wrong' } }, save), /Claude: the API key is invalid or not authorized \(401\)\./);
+  assert.equal(prov.imageSupport('claude', 'claude-haiku-5-5').images, true);
+});
+
+test('Claude: thinking, effort, the cache, pictures and text files go in the request; the cost counts cache writes and reads', async () => {
+  const files = [
+    { name: 'dot.png', type: 'image/png', kind: 'image', data: PNG },
+    { name: 'notes.md', type: 'text/markdown', kind: 'text', data: Buffer.from('# Notes\nline one') },
+  ];
+  const r = await collect(prov.streamChat('claude', claude, save, req({ model: 'claude-opus-5-5', effort: 'max', messages: [ask('What is in these?', files)] }), new AbortController().signal));
+  assert.match(r.reasoning, /wants a short answer/);
+  assert.match(r.text, /claude-opus-5-5/);
+  assert.match(r.text, /You sent 1 picture\./);
+  assert.deepEqual(r.usage, { inputTokens: 3500, outputTokens: 300, cachedInputTokens: 2000 });
+  // 500 input, 1000 cache writes, 2000 cache reads and 300 output tokens at Opus 5.5's prices.
+  assert.ok(close(r.cost, (500 * 4 + 1000 * 5 + 2000 * 0.2 + 300 * 20) / 1e6), `cost: ${r.cost}`);
+  assert.ok(r.done);
+  const b = mock.state.lastClaudeBody;
+  assert.equal(b.stream, true);
+  assert.equal(b.max_tokens, 64000);
+  assert.equal(b.system, 'Keep it short.');
+  assert.deepEqual(b.cache_control, { type: 'ephemeral' });
+  assert.deepEqual(b.thinking, { type: 'adaptive', display: 'summarized' });
+  assert.deepEqual(b.output_config, { effort: 'max' });
+  assert.equal(b.fallbacks, 'default');
+  assert.match(mock.state.lastClaudeBeta, /server-side-fallback-2026-07-01/);
+  const [picture, words] = b.messages[0].content;
+  assert.deepEqual(picture, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG.toString('base64') } });
+  assert.equal(words.type, 'text');
+  assert.match(words.text, /^<file name="notes.md">\n# Notes\nline one\n<\/file>\n\nWhat is in these\?$/);
+});
+
+test('Claude: thinking is turned off the way each model allows', async () => {
+  const off = async (model) => {
+    await collect(prov.streamChat('claude', claude, save, req({ model, thinking: false }), new AbortController().signal));
+    const b = mock.state.lastClaudeBody;
+    return { thinking: b.thinking, output_config: b.output_config, fallbacks: b.fallbacks, beta: mock.state.lastClaudeBeta };
+  };
+  assert.deepEqual(await off('claude-haiku-5-5'), { thinking: { type: 'disabled' }, output_config: undefined, fallbacks: undefined, beta: null });
+  // Only Sonnet 5.5 takes between_tools, so no other model may take over.
+  assert.deepEqual(await off('claude-sonnet-5-5'), { thinking: { type: 'between_tools' }, output_config: undefined, fallbacks: undefined, beta: null });
+  // Opus 5.5 always thinks: as little as it can, out of sight.
+  const opus = await off('claude-opus-5-5');
+  assert.deepEqual([opus.thinking, opus.output_config, opus.fallbacks], [undefined, { effort: 'low' }, 'default']);
+  // A model this app does not know yet gets the request every current model takes.
+  await collect(prov.streamChat('claude', claude, save, req({ model: 'claude-opus-6', effort: 'low' }), new AbortController().signal));
+  assert.deepEqual([mock.state.lastClaudeBody.thinking, mock.state.lastClaudeBody.output_config, mock.state.lastClaudeBody.fallbacks], [{ type: 'adaptive', display: 'summarized' }, { effort: 'low' }, undefined]);
+});
+
+test('Claude: errored replies and empty words are left out of the history; earlier pictures stay', async () => {
+  const messages = [
+    ask('Look', [{ name: 'dot.png', type: 'image/png', kind: 'image', data: PNG }]),
+    { role: 'assistant', content: 'Half an answer', error: 'Stopped.', createdAt: '' },
+    ask('   '),
+    { role: 'assistant', content: 'A dot.', createdAt: '' },
+    ask('And now?'),
+  ];
+  await collect(prov.streamChat('claude', claude, save, req({ model: 'claude-sonnet-5-5', messages }), new AbortController().signal));
+  const sent = mock.state.lastClaudeBody.messages;
+  assert.deepEqual(sent.map((m) => m.role), ['user', 'assistant', 'user']);
+  assert.equal(sent[0].content[0].type, 'image');
+  assert.equal(sent[0].content[1].text, 'Look');
+  assert.equal(sent[1].content, 'A dot.');
+});
+
+test('Claude: a declined answer, another model taking over, and errors', async () => {
+  const signal = () => new AbortController().signal;
+  const declined = await events(prov.streamChat('claude', claude, save, req({ model: 'claude-opus-5-5', messages: [ask('please decline this')] }), signal()));
+  assert.equal(declined.err?.code, 'refusal');
+  assert.match(declined.err.message, /^Claude declined to answer this\./);
+  assert.ok(declined.out.some((e) => e.type === 'usage'), 'a declined answer still counts its tokens');
+
+  // Opus 5.5 declines and Opus 4.8 answers: each attempt at its own model's prices.
+  const r = await events(prov.streamChat('claude', claude, save, req({ model: 'claude-opus-5-5', messages: [ask('fallback please')] }), signal()));
+  assert.equal(r.err, undefined);
+  const usage = r.out.find((e) => e.type === 'usage');
+  assert.equal(usage.model, 'claude-opus-4-8');
+  assert.deepEqual(usage.usage, { inputTokens: 5000, outputTokens: 300, cachedInputTokens: 2000 });
+  const expected = (500 * 4 + 1000 * 5) / 1e6 + (500 * 5 + 1000 * 6.25 + 2000 * 0.5 + 300 * 25) / 1e6;
+  assert.ok(close(usage.costUsd, expected), `cost: ${usage.costUsd}`);
+  // No one took over: the reply does not name another model.
+  const plain = await events(prov.streamChat('claude', claude, save, req({ model: 'claude-haiku-5-5' }), signal()));
+  assert.equal(plain.out.find((e) => e.type === 'usage').model, undefined);
+
+  await assert.rejects(collect(prov.streamChat('claude', claude, save, req({ model: 'claude-opus-5-5', messages: [ask('overloaded?')] }), signal())), /Claude is overloaded right now \(529\)/);
+  await assert.rejects(collect(prov.streamChat('claude', { claude: { apiKey: 'sk-ant-wrong' } }, save, req({ model: 'claude-opus-5-5' }), signal())), (e) => e.status === 401 && !e.message.includes('sk-ant'));
+  await assert.rejects(collect(prov.streamChat('claude', {}, save, req({ model: 'claude-opus-5-5' }), signal())), /No Claude API key\. Add one with \/key claude\./);
+
+  // Stopping mid-answer.
+  const ctrl = new AbortController();
+  const stopped = await events(
+    (async function* () {
+      for await (const ev of prov.streamChat('claude', claude, save, req({ model: 'claude-haiku-5-5', thinking: false }), ctrl.signal)) {
+        yield ev;
+        if (ev.type === 'text') ctrl.abort();
+      }
+    })(),
+  );
+  assert.equal(stopped.err?.code, 'aborted');
+});
+
+test('Claude pricing: dated ids, the long-prompt rate of Haiku 5.5, unknown models', () => {
+  const t = { input: 1_000_000, cacheWrite: 0, cacheRead: 0, output: 1_000_000 };
+  assert.ok(close(pricing.claudeCost('claude-opus-5-5', t), 24));
+  assert.ok(close(pricing.claudeCost('claude-haiku-4-5-20251001', t), 6));
+  assert.ok(close(pricing.claudeCost('claude-haiku-5-5', { input: 60_000, cacheWrite: 20_000, cacheRead: 20_000, output: 1000 }), (60_000 * 0.1 + 20_000 * 0.125 + 20_000 * 0.01 + 1000 * 0.5) / 1e6));
+  // Over 100K prompt tokens, counting cache writes and reads, every rate goes up.
+  assert.ok(close(pricing.claudeCost('claude-haiku-5-5', { input: 60_000, cacheWrite: 20_000, cacheRead: 20_001, output: 1000 }), (60_000 * 0.5 + 20_000 * 0.625 + 20_001 * 0.05 + 1000 * 2.5) / 1e6));
+  assert.equal(pricing.claudeCost('claude-unknown', t), undefined);
 });
 
 // ---------- Data files ----------

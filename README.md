@@ -2,7 +2,7 @@
 
 **All your AI models in one fast, full-screen terminal app.**
 
-Diptych lets you chat with ChatGPT, DeepSeek and more without leaving your terminal. Switch models in a keystroke, watch replies stream in with full markdown and code highlighting, and see exactly what every message costs. Your keys stay on your machine, and requests go straight from your computer to the provider.
+Diptych lets you chat with ChatGPT, Claude, DeepSeek and more without leaving your terminal. Switch models in a keystroke, watch replies stream in with full markdown and code highlighting, and see exactly what every message costs. Your keys stay on your machine, and requests go straight from your computer to the provider.
 
 Diptych is built by [Anfractus](https://github.com/Anfractus).
 
@@ -10,10 +10,10 @@ Diptych is built by [Anfractus](https://github.com/Anfractus).
 
 - **Replies keep going.** Close the window in the middle of a long answer and Diptych finishes it anyway. Open Diptych again and the full reply is waiting. You can also start a new chat while another reply is still being written.
 - **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Terminals run in diptych-core, our terminal engine written in Rust, so programs in them keep running after you close Diptych, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer, and browse their files and see what changed without leaving Diptych.
-- **Every model, one window.** DeepSeek, ChatGPT and the OpenAI API side by side. Press `ctrl+p` and pick another model mid-conversation.
+- **Every model, one window.** Claude, ChatGPT, DeepSeek and the OpenAI API side by side. Press `ctrl+p` and pick another model mid-conversation.
 - **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed.
 - **Know what you spend.** Every pay-as-you-go reply shows its token count and cost, plus a running total for the chat. DeepSeek's peak and off-peak prices are applied automatically, and you can show costs in your own currency too.
-- **See the model think.** DeepSeek's thinking mode streams its reasoning live. Fold it away with `ctrl+r`, toggle thinking with `ctrl+t`, and set the effort to low, high or max.
+- **See the model think.** Thinking models stream their reasoning live. Fold it away with `ctrl+r`, toggle thinking with `ctrl+t`, and set the effort to low, high or max.
 - **Made for the keyboard.** A chat list, a model picker and slash commands, all reachable without touching the mouse.
 - **Smooth, flicker-free rendering.** Synchronized output and a full-screen layout keep long, fast-streaming replies steady.
 - **Private by design.** Keys and sessions are stored locally in a file only your user can read. Diptych has no servers between you and the model.
@@ -25,8 +25,9 @@ Diptych is built by [Anfractus](https://github.com/Anfractus).
 | **DeepSeek** | API key | Pay as you go, cost shown per message |
 | **ChatGPT** | Sign in with your ChatGPT account | Your Plus or Pro plan |
 | **OpenAI API** | API key | Pay as you go |
+| **Claude** | API key | Pay as you go, cost shown per message |
 
-DeepSeek includes the latest `deepseek-flash` (V4.1 Flash) and the most capable `deepseek-v4-pro`. ChatGPT and OpenAI models are loaded live from your account, so new models show up as soon as they are available to you.
+DeepSeek includes the latest `deepseek-flash` (V4.1 Flash) and the most capable `deepseek-v4-pro`. Claude includes Opus, Sonnet, Haiku and Fable. Claude, ChatGPT and OpenAI models are loaded live from your account, so new models show up as soon as they are available to you.
 
 ## Install
 
@@ -64,6 +65,14 @@ Plan usage is available on ChatGPT Plus and Pro, and counts toward your plan's u
 ### OpenAI API
 
 Type `/key openai`, paste a key from [platform.openai.com](https://platform.openai.com/api-keys), then pick a model.
+
+### Claude
+
+1. Create an API key in the [Claude Console](https://platform.claude.com/keys/api-keys) and add some credit.
+2. Type `/key claude`, paste the key and press Enter.
+3. Press `ctrl+p` and pick a Claude model.
+
+Every reply shows what it cost, prompt caching included. On models that support it, a request one model declines is answered by another Claude model, and the reply names the model that wrote it.
 
 ## Terminals
 
@@ -118,9 +127,9 @@ The list keeps up as you work: save a file, let an agent edit one, or make a com
 |---|---|
 | `/new` | Start a new chat |
 | `/model` | Pick a model |
-| `/key deepseek`, `/key openai` | Set an API key |
+| `/key deepseek`, `/key openai`, `/key claude` | Set an API key |
 | `/login chatgpt`, `/logout chatgpt` | Connect or disconnect your ChatGPT plan |
-| `/think [on\|off]` | Toggle DeepSeek thinking mode |
+| `/think [on\|off]` | Toggle thinking mode |
 | `/effort low\|high\|max` | Set the thinking effort |
 | `/system <text>` | Set a system prompt (leave empty to clear it) |
 | `/currency <code> <rate>` | Also show costs in your currency, e.g. `/currency EUR 0.92` (`/currency off` to stop) |
@@ -189,7 +198,7 @@ If one of these files is ever damaged, Diptych never overwrites it. It moves the
 - [x] See at a glance when an agent is working, done or waiting for you
 - [x] Terminals that come back after you restart your computer
 - [ ] Desktop notifications the moment an agent finishes or needs you
-- [ ] Claude (with an API key)
+- [x] Claude (with an API key)
 - [ ] Local models: Ollama, llama.cpp, LM Studio
 - [ ] Gemini
 - [ ] Images and file attachments

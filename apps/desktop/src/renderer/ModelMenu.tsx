@@ -20,7 +20,7 @@ interface ProviderModels {
 export function ProviderMark({ id }: { id: ProviderId }) {
   return (
     <span className="pmark" aria-hidden="true">
-      {PROVIDERS[id].name.slice(0, 1)}
+      {PROVIDERS[id].mark}
     </span>
   );
 }

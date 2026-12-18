@@ -37,13 +37,15 @@ export interface ChatGptRecord {
 export interface Credentials {
   deepseek?: { apiKey: string };
   openai?: { apiKey: string };
+  claude?: { apiKey: string };
   chatgpt?: ChatGptRecord;
 }
 
 export type StreamEvent =
   | { type: 'reasoning'; text: string }
   | { type: 'text'; text: string }
-  | { type: 'usage'; usage: Usage; costUsd?: number }
+  /** `model` names the model that wrote the reply, when another one took over. */
+  | { type: 'usage'; usage: Usage; costUsd?: number; model?: string }
   | { type: 'done' };
 
 /** A file of a message, read from disk for a request. */

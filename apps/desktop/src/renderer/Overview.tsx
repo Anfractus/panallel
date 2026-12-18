@@ -196,6 +196,7 @@ const BLURBS: Record<ProviderId, string> = {
   deepseek: 'Pay as you go, with an API key.',
   chatgpt: 'Use your ChatGPT Plus or Pro plan. You sign in in your browser.',
   openai: 'Pay as you go, with an OpenAI API key.',
+  claude: 'Pay as you go, with a Claude API key.',
 };
 
 function ProviderCard({ id, state, go }: { id: ProviderId; state: AccountsState; go: Go }) {
@@ -207,7 +208,7 @@ function ProviderCard({ id, state, go }: { id: ProviderId; state: AccountsState;
   return (
     <section className="ov-card provider" aria-label={name}>
       <header className="ov-head">
-        <span className="provider-mark">{name.slice(0, 1)}</span>
+        <span className="provider-mark">{PROVIDERS[id].mark}</span>
         <h3>{name}</h3>
         <span className={`pill${on ? ' on' : ''}`}>{on ? (signIn ? 'Signed in' : 'Key saved') : 'Not set up'}</span>
       </header>

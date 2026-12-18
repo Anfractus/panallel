@@ -1,7 +1,10 @@
+import { isKeyProvider } from '@diptych/protocol/providers.js';
+import type { KeyProviderId } from '@diptych/protocol/types.js';
+
 export type Command =
   | { kind: 'new' }
   | { kind: 'model' }
-  | { kind: 'key'; provider: 'deepseek' | 'openai' }
+  | { kind: 'key'; provider: KeyProviderId }
   | { kind: 'login' }
   | { kind: 'logout' }
   | { kind: 'thinking'; value?: boolean }
@@ -24,9 +27,10 @@ export const COMMAND_HELP: [string, string][] = [
   ['/model', 'pick a model (ctrl+p)'],
   ['/key deepseek', 'set your DeepSeek API key'],
   ['/key openai', 'set your OpenAI API key'],
+  ['/key claude', 'set your Claude API key'],
   ['/login chatgpt', 'connect your ChatGPT subscription'],
   ['/logout chatgpt', 'disconnect ChatGPT'],
-  ['/think [on|off]', 'toggle DeepSeek thinking mode (ctrl+t)'],
+  ['/think [on|off]', 'toggle thinking mode (ctrl+t)'],
   ['/effort low|high|max', 'thinking effort'],
   ['/system <text>', 'set a system prompt (leave empty to clear)'],
   ['/currency <code> <rate>', 'also show costs in your currency, e.g. /currency EUR 0.92'],
@@ -62,8 +66,8 @@ export function parseCommand(raw: string): Command | undefined {
     case 'models':
       return { kind: 'model' };
     case 'key':
-      if (arg === 'deepseek' || arg === 'openai') return { kind: 'key', provider: arg };
-      return { kind: 'error', message: 'Usage: /key deepseek  or  /key openai' };
+      if (isKeyProvider(arg)) return { kind: 'key', provider: arg };
+      return { kind: 'error', message: 'Usage: /key deepseek, /key openai or /key claude' };
     case 'login':
       if (!arg || arg === 'chatgpt') return { kind: 'login' };
       return { kind: 'error', message: 'Only /login chatgpt is supported for now.' };

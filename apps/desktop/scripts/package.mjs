@@ -134,13 +134,13 @@ function notices() {
     if (name.startsWith('@diptych/')) continue;
     const meta = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
     const license = typeof meta.license === 'string' ? meta.license : (meta.license?.type ?? 'see below');
-    const files = fs.readdirSync(dir);
-    const read = (pattern) => {
-      const file = files.find((f) => pattern.test(f));
-      return file ? fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n').trim() : '';
-    };
-    // An Apache-2.0 package's NOTICE travels with it too.
-    let text = [read(/^(licen[cs]e|copying)(\.|-|$)/i), read(/^notice(\.|$)/i)].filter(Boolean).join('\n\n');
+    const files = fs.readdirSync(dir).sort();
+    const read = (pattern) => files.filter((f) => pattern.test(f) && fs.statSync(path.join(dir, f)).isFile()).map((f) => fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n').trim());
+    // Every license file a package has (some carry an older license beside the new one), and an Apache-2.0 package's NOTICE too.
+    let text = [...read(/^(licen[cs]e|copying)(\.|-|$)/i), ...read(/^notice(\.|$)/i)].filter(Boolean).join('\n\n');
+    // A package published without its license file: the text from its own repository, kept in build/licenses.
+    const byHand = path.join(desktop, 'build', 'licenses', `${name.replace('/', '__')}.txt`);
+    if (!text && fs.existsSync(byHand)) text = fs.readFileSync(byHand, 'utf8').replace(/\r\n/g, '\n').trim();
     // A helper carries only its own code, not the packages its tool bundles.
     if (helpers.has(dir)) text = text.split(/^#+ Licenses of bundled dependencies/m)[0].trim();
     if (!text) missing.push(name);

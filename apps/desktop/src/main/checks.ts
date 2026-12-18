@@ -3,6 +3,7 @@
 // ever ran something it should not, it still could only ask for these.
 import type { TermRef } from '@diptych/client/terminal/link.js';
 import { ATTACH_LIMITS } from '@diptych/protocol/attachments.js';
+import { isKeyProvider } from '@diptych/protocol/providers.js';
 import { CHAT_METHODS, FILES_ACTIONS, SETTINGS_PAGES, type ChatMethod, type FilesAction, type FilesKind, type KeyProvider, type PreferencesPatch, type SettingsPageId, type WindowTheme } from '../shared/api.js';
 
 /** The same rule diptych-core has for machine names. */
@@ -120,7 +121,7 @@ export function webLink(v: unknown): string | undefined {
 // ---------- The settings ----------
 
 export function keyProvider(v: unknown): KeyProvider {
-  if (v === 'deepseek' || v === 'openai') return v;
+  if (isKeyProvider(v)) return v;
   throw new BadRequest('Bad provider.');
 }
 

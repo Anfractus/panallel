@@ -82,6 +82,7 @@ before(async () => {
     DIPTYCH_DEEPSEEK_BASE_URL: `${mock.base}/deepseek`,
     DIPTYCH_OPENAI_BASE_URL: `${mock.base}/v1`,
     DIPTYCH_OPENAI_AUTH_BASE: `${mock.base}/auth`,
+    DIPTYCH_CLAUDE_BASE_URL: `${mock.base}/claude`,
   };
 });
 
@@ -342,6 +343,38 @@ test('Service: files go with a message, are kept beside the chat and reach the m
   await a.call('chat.delete', { id: alone });
   await a.call('chat.delete', { id: viaOpenAi });
   assert.ok(!fs.existsSync(folder));
+});
+
+test('Service: a Claude key is kept and never sent back; Claude answers, another model can take over, a declined answer says so', async () => {
+  const a = await connect();
+  const seen = record(a);
+  const list = await a.call('keys.set', { provider: 'claude', apiKey: 'sk-ant-test' });
+  assert.equal(list.find((p) => p.id === 'claude').configured, true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'credentials.json'), 'utf8')).claude.apiKey, 'sk-ant-test');
+  assert.equal((await a.call('models.list', { provider: 'claude' }))[0].id, 'claude-opus-5-5');
+  const before = (await a.call('state.get', {})).settings;
+  await a.call('settings.set', { patch: { provider: 'claude', model: 'claude-opus-5-5' } });
+  const reply = async (text) => {
+    const id = newId();
+    await a.call('chat.send', { chatId: id, text });
+    const done = await until(() => seen.find((e) => e.method === 'chat.updated' && e.params.chat.id === id && !e.params.streaming));
+    return done.params.chat.messages[1];
+  };
+  try {
+    const answered = await reply('Hello Claude');
+    assert.deepEqual([answered.provider, answered.model, answered.error], ['claude', 'claude-opus-5-5', undefined]);
+    assert.match(answered.content, /Hello from \*\*claude-opus-5-5/);
+    assert.ok(answered.costUsd > 0 && answered.usage.cachedInputTokens === 2000);
+    // Opus 5.5 declines and Opus 4.8 answers: the reply names the model that wrote it.
+    const fallback = await reply('fallback please');
+    assert.deepEqual([fallback.model, fallback.error], ['claude-opus-4-8', undefined]);
+    const declined = await reply('please decline');
+    assert.match(declined.error, /^Claude declined to answer this\./);
+    assert.ok(declined.usage, 'its tokens are still counted');
+  } finally {
+    await a.call('settings.set', { patch: { provider: before.provider, model: before.model } });
+  }
+  assert.ok(!JSON.stringify(seen).includes('sk-ant'));
 });
 
 test('Service: Sign in with ChatGPT runs in the service and keeps the tokens there', async () => {

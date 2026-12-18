@@ -1,4 +1,7 @@
-export type ProviderId = 'deepseek' | 'chatgpt' | 'openai';
+export type ProviderId = 'deepseek' | 'chatgpt' | 'openai' | 'claude';
+
+/** Providers set up with an API key. */
+export type KeyProviderId = 'deepseek' | 'openai' | 'claude';
 
 export type Role = 'user' | 'assistant';
 

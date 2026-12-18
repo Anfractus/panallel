@@ -150,7 +150,7 @@ test('The chat bridge refuses other requests before reaching the service', async
 });
 
 test('Keys and preferences from the settings window are checked', () => {
-  for (const p of ['deepseek', 'openai']) assert.equal(check.keyProvider(p), p);
+  for (const p of ['deepseek', 'openai', 'claude']) assert.equal(check.keyProvider(p), p);
   for (const p of ['chatgpt', '', null, 1, '__proto__']) assert.throws(() => check.keyProvider(p), check.BadRequest);
   assert.equal(check.apiKey('  sk-abc123  '), 'sk-abc123');
   const secret = 'sk-very-secret-value';
@@ -254,6 +254,23 @@ test('Keys and sign-in pick the provider to use, as the terminal app does', asyn
   state.settings.provider = 'chatgpt';
   assert.match(await accounts.signOut(), /did not confirm/);
   assert.equal(state.settings.provider, 'deepseek');
+});
+
+test('A first Claude key starts chats on its first model; later keys change nothing else', async () => {
+  const state = { settings: { provider: 'deepseek', model: 'deepseek-flash' }, providers: [{ id: 'deepseek', configured: false }, { id: 'claude', configured: false }] };
+  const answers = {
+    'state.get': () => ({ ...state, chats: [], streaming: [], warnings: [] }),
+    'keys.set': (p) => (state.providers = state.providers.map((x) => (x.id === p.provider ? { ...x, configured: true } : x))),
+    'settings.set': (p) => Object.assign(state.settings, p.patch),
+    'models.list': (p) => (p.provider === 'claude' ? [{ id: 'claude-opus-5-5' }, { id: 'claude-sonnet-5-5' }] : []),
+  };
+  const accounts = new Accounts(async (method, params) => answers[method](params), '1', { openUrl() {}, changed() {}, warnings() {} });
+  assert.equal(await accounts.setKey('claude', 'sk-ant-1'), 'Claude key saved. You can start chatting right away.');
+  assert.deepEqual([state.settings.provider, state.settings.model], ['claude', 'claude-opus-5-5']);
+  // Claude is set up now: a new key changes nothing else.
+  state.settings.model = 'claude-haiku-5-5';
+  assert.equal(await accounts.setKey('claude', 'sk-ant-2'), "Claude key saved. Pick one of its models in a chat's model menu.");
+  assert.equal(state.settings.model, 'claude-haiku-5-5');
 });
 
 test('Without diptych-core, the hub says how to get it', async () => {

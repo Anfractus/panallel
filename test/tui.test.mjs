@@ -9,6 +9,7 @@ test('Commands are parsed', () => {
   assert.deepEqual(parseCommand('/Login ChatGPT'), { kind: 'login' });
   assert.deepEqual(parseCommand('/effort high'), { kind: 'effort', value: 'high' });
   assert.deepEqual(parseCommand('/key openai'), { kind: 'key', provider: 'openai' });
+  assert.deepEqual(parseCommand('/key claude'), { kind: 'key', provider: 'claude' });
   assert.deepEqual(parseCommand('/system Be brief.  Use lists.'), { kind: 'system', text: 'Be brief.  Use lists.' });
   assert.deepEqual(parseCommand('/currency eur 0,92'), { kind: 'currency', value: { code: 'EUR', rate: 0.92 } });
   assert.deepEqual(parseCommand('/currency off'), { kind: 'currency', value: null });

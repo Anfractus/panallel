@@ -38,11 +38,17 @@ export class Accounts {
 
   async setKey(provider: KeyProvider, key: string): Promise<string> {
     const list = await this.request('keys.set', { provider, apiKey: key });
-    if (provider === 'openai') return 'OpenAI key saved. Pick one of its models at the top of a chat.';
+    if (provider === 'openai') return "OpenAI key saved. Pick one of its models in a chat's model menu.";
     // A first key: chats use it right away, unless another provider is already set up.
     const { settings } = await this.state();
-    const current = list.find((p) => p.id === settings.provider);
-    if (settings.provider !== 'deepseek' && !current?.configured) await this.request('settings.set', { patch: FIRST_MODEL });
+    const first = !list.find((p) => p.id === settings.provider)?.configured;
+    if (provider === 'claude') {
+      const models = first ? await this.request('models.list', { provider: 'claude' }).catch(() => []) : [];
+      if (!models[0]) return "Claude key saved. Pick one of its models in a chat's model menu.";
+      await this.request('settings.set', { patch: { provider: 'claude', model: models[0].id } });
+      return 'Claude key saved. You can start chatting right away.';
+    }
+    if (settings.provider !== 'deepseek' && first) await this.request('settings.set', { patch: FIRST_MODEL });
     return 'DeepSeek key saved. You can start chatting right away.';
   }
 

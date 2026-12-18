@@ -5,6 +5,7 @@ import {
   LineSplitter,
   PROTOCOL,
   PROVIDER_ORDER,
+  isKeyProvider,
   ATTACH_LIMITS,
   ATTACHMENT_ID,
   RpcErrorCode,
@@ -398,7 +399,7 @@ export class ChatService {
     'settings.set': (p) => this.setSettings(validatePatch(obj(p).patch)),
     'keys.set': (p) => {
       const o = obj(p);
-      if (o.provider !== 'deepseek' && o.provider !== 'openai') throw invalid('Keys can be set for deepseek and openai.');
+      if (!isKeyProvider(o.provider)) throw invalid('Keys can be set for deepseek, openai and claude.');
       const apiKey = str(o.apiKey, 'apiKey', 1000).trim();
       if (!apiKey) throw invalid('The key is empty.');
       this.saveCreds({ ...this.creds, [o.provider]: { apiKey } });

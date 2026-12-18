@@ -9,6 +9,7 @@ import type {
   AttachmentInput,
   Chat,
   ChatSummary,
+  KeyProviderId,
   ModelInfo,
   ProviderId,
   ProviderStatus,
@@ -97,7 +98,7 @@ export interface Methods {
   'state.get': { params: Empty; result: ServiceState };
   'settings.set': { params: { patch: SettingsPatch }; result: Settings };
   /** The key is stored by the service and never sent back. */
-  'keys.set': { params: { provider: 'deepseek' | 'openai'; apiKey: string }; result: ProviderStatus[] };
+  'keys.set': { params: { provider: KeyProviderId; apiKey: string }; result: ProviderStatus[] };
   'models.list': { params: { provider: ProviderId }; result: ModelInfo[] };
   'chat.list': { params: Empty; result: ChatSummary[] };
   'chat.get': { params: { id: string }; result: ChatSnapshot };

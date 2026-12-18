@@ -237,7 +237,7 @@ export function LineChart({ points, metric, guide }: { points: Point[]; metric: 
 const MAX_BARS = 6;
 
 function initial(m: ModelTotals | { provider?: undefined }): string {
-  return m.provider ? PROVIDERS[m.provider].name.slice(0, 1) : '+';
+  return m.provider ? PROVIDERS[m.provider].mark : '+';
 }
 
 export function BarChart({ items, metric }: { items: ModelTotals[]; metric: Metric }) {

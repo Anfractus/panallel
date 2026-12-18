@@ -267,7 +267,7 @@ function ThinkingEffort({ state }: { state: AccountsState }) {
   const [note, setNote] = useState<Note | null>(null);
   const effort = state.settings.effort;
   return (
-    <Pref id="effort" title="Thinking effort" text="How long DeepSeek thinks before it answers, when thinking is on.">
+    <Pref id="effort" title="Thinking effort" text="How long the model thinks before it answers, when thinking is on.">
       <div className="segmented" role="group" aria-label="Thinking effort">
         {EFFORTS.map((e) => (
           <button
@@ -573,6 +573,7 @@ export function SettingsPage() {
           <KeyAccount provider="deepseek" status={status('deepseek')} blurb="Pay as you go." />
           <ChatGptAccount status={status('chatgpt')} signingIn={state.signingIn} />
           <KeyAccount provider="openai" status={status('openai')} blurb="Pay as you go, with an API key." />
+          <KeyAccount provider="claude" status={status('claude')} blurb="Pay as you go, with an API key from the Claude Console." />
         </>
       );
     else if (page === 'costs')

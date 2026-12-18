@@ -13,6 +13,7 @@ import {
   type Chat,
   type ChatSummary,
   type Events,
+  type KeyProviderId,
   type ModelInfo,
   type ProviderId,
   type ProviderStatus,
@@ -212,7 +213,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const [streamingIndex, setStreamingIndex] = useState<number | undefined>();
   const [scroll, setScroll] = useState(0);
   const [showReasoning, setShowReasoning] = useState(false);
-  const [keyPrompt, setKeyPrompt] = useState<{ provider: 'deepseek' | 'openai'; value: string } | null>(null);
+  const [keyPrompt, setKeyPrompt] = useState<{ provider: KeyProviderId; value: string } | null>(null);
   const [picker, setPicker] = useState<{ loading: boolean; items: PickerItem[]; index: number }>({ loading: false, items: [], index: 0 });
   const [loginUrl, setLoginUrl] = useState<string>();
   const loginActiveRef = useRef(false);
@@ -545,7 +546,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         case 'thinking': {
           const v = cmd.value ?? !settings.thinking;
           updateSettings({ thinking: v });
-          return flash(`DeepSeek thinking ${v ? 'on' : 'off'}.`, 'ok');
+          return flash(`Thinking ${v ? 'on' : 'off'}.`, 'ok');
         }
         case 'effort':
           updateSettings({ effort: cmd.value });
@@ -618,7 +619,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           if (settings.provider !== 'deepseek' && !currentReady) updateSettings({ provider: 'deepseek', model: 'deepseek-flash' });
           flash('DeepSeek key saved. You can start typing right away.', 'ok');
         } else {
-          flash('OpenAI key saved. Pick a model to use it.', 'ok');
+          flash(`${PROVIDERS[p].name} key saved. Pick a model to use it.`, 'ok');
           void openPicker();
         }
       },
@@ -917,7 +918,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const welcome = (): string[] => {
     const out: string[] = [];
     out.push('');
-    out.push(chalk.bold.cyan(`  ${APP_DISPLAY_NAME}`) + chalk.gray('  ·  ChatGPT, DeepSeek and more in one terminal'));
+    out.push(chalk.bold.cyan(`  ${APP_DISPLAY_NAME}`) + chalk.gray('  ·  ChatGPT, Claude, DeepSeek and more in one terminal'));
     out.push('');
     out.push(chalk.bold('  Connections'));
     for (const id of PROVIDER_ORDER) {

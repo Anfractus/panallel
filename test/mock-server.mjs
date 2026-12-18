@@ -1,4 +1,4 @@
-// Fake DeepSeek + OpenAI + OpenAI sign-in server for tests.
+// Fake DeepSeek + OpenAI + OpenAI sign-in + Claude server for tests.
 // Exercises streaming, sign-in and error cases without touching the real services.
 import http from 'node:http';
 import path from 'node:path';
@@ -15,7 +15,7 @@ const saidPictures = (n) => (n ? `\n\nYou sent ${n} picture${n === 1 ? '' : 's'}
 export async function startMock({ port = 0, delayMs = 15 } = {}) {
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256', use: 'sig' };
-  const state = { codes: new Map(), refresh: new Map(), revoked: [], lastDeepSeekBody: null, lastResponsesBody: null, tokenRequests: [] };
+  const state = { codes: new Map(), refresh: new Map(), revoked: [], lastDeepSeekBody: null, lastResponsesBody: null, lastClaudeBody: null, lastClaudeBeta: null, tokenRequests: [] };
   let base = '';
 
   const sse = (res) => res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
@@ -188,6 +188,80 @@ export async function startMock({ port = 0, delayMs = 15 } = {}) {
       }
       send({ type: 'response.completed', response: { id: 'r', status: 'completed', usage: { input_tokens: 40, output_tokens: 12, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } } } });
       return res.end();
+    }
+
+    // ---------- Claude ----------
+    if (p.startsWith('/claude/')) {
+      const claudeError = (status, type, message) => {
+        // The SDK retries some errors; the test needs the first answer.
+        res.writeHead(status, { 'Content-Type': 'application/json', 'x-should-retry': 'false' });
+        return res.end(JSON.stringify({ type: 'error', error: { type, message } }));
+      };
+      if (req.headers.authorization !== 'Bearer sk-ant-test') return claudeError(401, 'authentication_error', 'invalid x-api-key');
+      if (p === '/claude/v1/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        const model = (id, display_name, extra = {}) => ({ type: 'model', id, display_name, created_at: '2026-11-01T00:00:00Z', ...extra });
+        const data = [
+          model('claude-opus-6', 'Claude Opus 6', { capabilities: { image_input: { supported: true }, thinking: { supported: true, types: { adaptive: { supported: true } } } } }),
+          model('claude-fable-5-2', 'Claude Fable 5.2'),
+          model('claude-mythos-5-2', 'Claude Mythos 5.2'),
+          model('claude-opus-5-5', 'Claude Opus 5.5'),
+          model('claude-sonnet-5-5', 'Claude Sonnet 5.5'),
+          model('claude-haiku-5-5', 'Claude Haiku 5.5'),
+          model('claude-opus-4-8', 'Claude Opus 4.8'),
+          model('claude-haiku-4-5-20251001', 'Claude Haiku 4.5'),
+        ];
+        return res.end(JSON.stringify({ data, has_more: false, first_id: data[0].id, last_id: data.at(-1).id }));
+      }
+      if (p === '/claude/v1/messages' && req.method === 'POST') {
+        const body = JSON.parse(await readBody(req));
+        state.lastClaudeBody = body;
+        state.lastClaudeBeta = req.headers['anthropic-beta'] ?? null;
+        const lastContent = body.messages.at(-1)?.content;
+        const last = textOf(lastContent);
+        const pictures = Array.isArray(lastContent) ? lastContent.filter((b) => b.type === 'image').length : 0;
+        if (last.includes('overloaded')) return claudeError(529, 'overloaded_error', 'Overloaded');
+        const fellBack = last.includes('fallback');
+        const served = fellBack ? 'claude-opus-4-8' : body.model;
+        sse(res);
+        const send = (o) => res.write(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`);
+        const usage0 = { input_tokens: 500, cache_creation_input_tokens: 1000, cache_read_input_tokens: 2000, output_tokens: 1 };
+        send({ type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: served, content: [], stop_reason: null, stop_sequence: null, usage: usage0 } });
+        let index = 0;
+        if (fellBack) {
+          send({ type: 'content_block_start', index, content_block: { type: 'fallback', from: { model: body.model }, to: { model: served } } });
+          send({ type: 'content_block_stop', index: index++ });
+        }
+        if (body.thinking?.type === 'adaptive' && body.thinking.display === 'summarized') {
+          send({ type: 'content_block_start', index, content_block: { type: 'thinking', thinking: '', signature: '' } });
+          for (const part of ['The person ', 'wants a short ', 'answer.']) {
+            send({ type: 'content_block_delta', index, delta: { type: 'thinking_delta', thinking: part } });
+            await wait(delayMs);
+          }
+          send({ type: 'content_block_delta', index, delta: { type: 'signature_delta', signature: 'sig' } });
+          send({ type: 'content_block_stop', index: index++ });
+        }
+        const declined = last.includes('decline');
+        const answer = declined ? 'I can' : `Hello from **${served}**.\n\nYou asked: _${last.slice(0, 40)}_${saidPictures(pictures)}`;
+        send({ type: 'content_block_start', index, content_block: { type: 'text', text: '' } });
+        for (const part of answer.match(/[\s\S]{1,12}/g)) {
+          send({ type: 'content_block_delta', index, delta: { type: 'text_delta', text: part } });
+          await wait(delayMs);
+        }
+        send({ type: 'content_block_stop', index });
+        const usage = { input_tokens: 500, cache_creation_input_tokens: 1000, cache_read_input_tokens: 2000, output_tokens: 300 };
+        if (fellBack) {
+          // The declined attempt is billed at its own model's prices, the answer at the fallback's.
+          usage.iterations = [
+            { type: 'message', model: body.model, input_tokens: 500, cache_creation_input_tokens: 1000, cache_read_input_tokens: 0, output_tokens: 0 },
+            { type: 'fallback_message', model: served, input_tokens: 500, cache_creation_input_tokens: 1000, cache_read_input_tokens: 2000, output_tokens: 300 },
+          ];
+        }
+        send({ type: 'message_delta', delta: { stop_reason: declined ? 'refusal' : 'end_turn', stop_sequence: null, stop_details: declined ? { type: 'refusal', category: 'cyber', explanation: null } : null }, usage });
+        send({ type: 'message_stop' });
+        return res.end();
+      }
+      return claudeError(404, 'not_found_error', `Not found: ${p}`);
     }
 
     res.writeHead(404);

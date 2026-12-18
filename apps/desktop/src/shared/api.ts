@@ -2,7 +2,7 @@
 // window has no Node: it reaches the chat service and diptych-core only
 // through this, and the main process checks every request.
 import type { Events, Methods } from '@diptych/protocol/rpc.js';
-import type { ProviderStatus, Settings, SettingsPatch, UsageSummary } from '@diptych/protocol/types.js';
+import type { KeyProviderId, ProviderStatus, Settings, SettingsPatch, UsageSummary } from '@diptych/protocol/types.js';
 import type { LinkState, Term, TermRef } from '@diptych/client/terminal/link.js';
 import type { Preview } from '@diptych/client/files/browser.js';
 import type { DiffView } from '@diptych/client/files/changes.js';
@@ -193,7 +193,7 @@ export interface DiptychApi {
 }
 
 /** Providers set up with a key. */
-export type KeyProvider = 'deepseek' | 'openai';
+export type KeyProvider = KeyProviderId;
 
 /** What the settings window may change besides keys and sign-in. */
 export type PreferencesPatch = Pick<SettingsPatch, 'systemPrompt' | 'effort' | 'currency' | 'budget'>;

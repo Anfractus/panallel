@@ -199,6 +199,7 @@ export class Chats {
         } else if (ev.type === 'usage') {
           reply.usage = ev.usage;
           reply.costUsd = ev.costUsd;
+          if (ev.model) reply.model = ev.model;
         }
       }
       // The SDK ends a stopped stream quietly instead of throwing.
